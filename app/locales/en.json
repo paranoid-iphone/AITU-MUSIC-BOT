@@ -945,5 +945,6 @@
   "webapp.tx.Занято клубом (стафф)": "Taken by the club (staff)",
   "webapp.tx.Причина — её увидят в сетке": "Reason — shown on the grid",
   "webapp.tx.Занять время": "Take the time",
-  "webapp.tx.Время занято для клуба": "Time taken for the club"
+  "webapp.tx.Время занято для клуба": "Time taken for the club",
+  "webapp.tx.Не удалось сохранить": "Could not save"
 }

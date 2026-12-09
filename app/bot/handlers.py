@@ -1790,11 +1790,26 @@ async def personal_event_edit_value(message: Message, state: FSMContext) -> None
     )
 
 
-@router.message(ProfileFlow.first_name)
-async def save_first_name(message: Message, state: FSMContext) -> None:
-    user = await api.update_settings(message.from_user.id, {"first_name": message.text.strip()})
+async def _save_profile_field(message: Message, state: FSMContext, field: str, what: str) -> None:
+    """One profile field typed in the chat. A refusal used to vanish, which looked like "the name does not change"."""
+    value = " ".join((message.text or "").split())
+    if not value:
+        await message.answer(f"Напишите {what} текстом:", reply_markup=flow_cancel_keyboard())
+        return
+    try:
+        user = await api.update_settings(message.from_user.id, {field: value})
+    except RuntimeError as error:
+        logger.warning("Profile field %s was not saved for %s: %s", field, message.from_user.id, error)
+        await message.answer(f"Не получилось сохранить {what}. Попробуйте ещё раз или измените в приложении: Профиль → Изменить.",
+                             reply_markup=flow_cancel_keyboard())
+        return
     await state.clear()
     await send_schedule_menu(message, user, "Готово.")
+
+
+@router.message(ProfileFlow.first_name)
+async def save_first_name(message: Message, state: FSMContext) -> None:
+    await _save_profile_field(message, state, "first_name", "имя")
 
 
 @router.message(F.text == "Изменить фамилию")
@@ -1805,9 +1820,7 @@ async def edit_last_name(message: Message, state: FSMContext) -> None:
 
 @router.message(ProfileFlow.last_name)
 async def save_last_name(message: Message, state: FSMContext) -> None:
-    user = await api.update_settings(message.from_user.id, {"last_name": message.text.strip()})
-    await state.clear()
-    await send_schedule_menu(message, user, "Готово.")
+    await _save_profile_field(message, state, "last_name", "фамилию")
 
 
 @router.message(F.text == "Изменить группу")
@@ -1818,9 +1831,7 @@ async def edit_group(message: Message, state: FSMContext) -> None:
 
 @router.message(ProfileFlow.study_group)
 async def save_group(message: Message, state: FSMContext) -> None:
-    user = await api.update_settings(message.from_user.id, {"study_group": message.text.strip()})
-    await state.clear()
-    await send_schedule_menu(message, user, "Готово.")
+    await _save_profile_field(message, state, "study_group", "учебную группу")
 
 
 @router.message(F.text == "Изменить язык")

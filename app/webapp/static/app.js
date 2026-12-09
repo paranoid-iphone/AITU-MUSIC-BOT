@@ -3241,21 +3241,31 @@ function openProfileForm(me) {
   const last = input({ type: "text", maxlength: "40", autocomplete: "family-name" }, me.last_name || "");
   const group = input({ type: "text", maxlength: "12" }, me.study_group || "");
   const error = el("div", { className: "form-error" });
+  const save = el("button", { className: "btn", type: "submit", text: tx("Сохранить") });
   const form = el("form", { className: "form" }, [
     el("h2", {}, [tx("Имя и группа")]),
     field(tx("Имя"), first), field(tx("Фамилия"), last), field(tx("Учебная группа"), group),
     error,
-    sheetActions(el("button", { className: "btn", type: "submit", text: tx("Сохранить") }), closeButton(t("webapp.form.cancel"))),
+    sheetActions(save, closeButton(t("webapp.form.cancel"))),
   ]);
   form.addEventListener("submit", async (event) => {
     event.preventDefault();
-    const cap = (value) => value.trim().replace(/^./, (c) => c.toUpperCase());
+    error.textContent = "";
+    const cap = (value) => value.trim().replace(/\s+/g, " ").replace(/^./, (c) => c.toUpperCase());
     const values = [first.value, last.value].map(cap);
     if (values.some((value) => value.length < 2)) { error.textContent = tx("Напишите и имя, и фамилию."); return; }
     if (values.some(looksLikeGroup)) { error.textContent = tx("Похоже на учебную группу — её укажите в поле ниже."); return; }
-    if (!/^[\p{L}'’-]+$/u.test(values.join(""))) { error.textContent = tx("В имени и фамилии — только буквы."); return; }
+    if (!values.every(isNamePart)) { error.textContent = tx("В имени и фамилии — только буквы."); return; }
     if (!group.value.trim()) { error.textContent = tx("Укажите учебную группу."); return; }
-    await api("/me", { method: "PUT", body: { first_name: values[0], last_name: values[1], study_group: group.value.trim().toUpperCase() } });
+    save.disabled = true;
+    try {
+      await api("/me", { method: "PUT", body: { first_name: values[0], last_name: values[1], study_group: group.value.trim().toUpperCase() } });
+    } catch (failure) {
+      save.disabled = false; // it used to fail silently: an expired session (the app open for over an hour) looked like "nothing happens"
+      error.textContent = failure.status === 401 ? t("webapp.error.session") : [tx("Не удалось сохранить"), failureDetail(failure)].filter(Boolean).join(": ");
+      haptic("error");
+      return;
+    }
     state.me = await loadMe();
     closeSheet();
     toast(tx("Профиль обновлён"));
@@ -3265,6 +3275,11 @@ function openProfileForm(me) {
 }
 
 /* ---------- first visit: real name, then a band ---------- */
+
+// A first or last name: letters, with single spaces, hyphens or apostrophes inside ("Анна Мария", "Ким-Ли", "O’Neil").
+function isNamePart(value) {
+  return /^[\p{L}'’-]+( [\p{L}'’-]+)*$/u.test(value);
+}
 
 function looksLikeGroup(value) {
   return /\d/.test(value) || /^[A-ZА-ЯЁ]{2,4}-?$/.test(value.trim());
@@ -3294,11 +3309,11 @@ function renderOnboarding(screen) {
     ]);
     form.addEventListener("submit", (event) => {
       event.preventDefault();
-      const cap = (value) => value.trim().replace(/^./, (c) => c.toUpperCase());
+      const cap = (value) => value.trim().replace(/\s+/g, " ").replace(/^./, (c) => c.toUpperCase());
       const values = [first.value, last.value].map(cap);
       if (values.some((value) => value.length < 2)) { error.textContent = tx("Напишите и имя, и фамилию."); return; }
       if (values.some(looksLikeGroup)) { error.textContent = tx("Похоже на учебную группу. Её укажите в поле «Учебная группа», а здесь — имя и фамилию."); return; }
-      if (!/^[\p{L}'’-]+$/u.test(values.join(""))) { error.textContent = tx("В имени и фамилии — только буквы."); return; }
+      if (!values.every(isNamePart)) { error.textContent = tx("В имени и фамилии — только буквы."); return; }
       if (!group.value.trim()) { error.textContent = tx("Укажите учебную группу."); return; }
       Object.assign(ob, { first: values[0], last: values[1], group: group.value.trim().toUpperCase(), step: 2 });
       render();
