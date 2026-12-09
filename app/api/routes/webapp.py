@@ -16,7 +16,7 @@ from app.bot.i18n import load_locale
 from app.core import bot_identity
 from app.core.config import settings
 from app.core.timezone import now_local
-from app.db.models import Band, EventStatus, Group, User
+from app.db.models import Band, BandMember, EventStatus, Group, User
 from app.db.session import get_session
 from app.schemas.bands import (
     WebAppBandCreate,
@@ -44,7 +44,7 @@ from app.services import users as user_service
 from app.services.errors import NotFoundError
 from app.services import roles as role_service
 from app.services.permissions import can_manage_band, holds_admin_role, permission_summary
-from app.services.schedule_history import person_name
+from app.services.schedule_history import display_name
 
 router = APIRouter(prefix="/webapp/api", tags=["webapp"])
 
@@ -92,6 +92,25 @@ async def concerts(user: User = Depends(current_webapp_user), session: AsyncSess
     return {"upcoming": upcoming, "applications": applications, "history": history}
 
 
+BOOKER_KEYS = ("booker_tid", "booker_name", "booker_username", "contact_alt")
+
+
+def _contacts(item: dict, visible: bool = True) -> dict:
+    """The Mini App names the person who made a booking as its contact (no separate "responsible" role)."""
+    row = {key: value for key, value in item.items() if key not in BOOKER_KEYS}
+    if not visible:
+        return {**row, "responsible_name": None, "responsible_username": None, "responsible_tid": None, "created_by_tid": None, "contact_alt": None}
+    return {
+        **row,
+        "created_by": item["booker_name"],
+        "created_by_tid": item["booker_tid"],
+        "responsible_name": item["booker_name"],
+        "responsible_username": item["booker_username"],
+        "responsible_tid": item["booker_tid"],
+        "contact_alt": item["contact_alt"],
+    }
+
+
 @router.get("/schedule")
 async def schedule(
     session: AsyncSession = Depends(get_session),
@@ -104,10 +123,9 @@ async def schedule(
     window_start, window_end = await booking_service.get_booking_window_minutes(session)
     contacts_visible = viewer is not None  # contact details are for approved members opening the app from Telegram
     own_ids = (
-        {row["id"] for row in await booking_service.list_my_booking_rows(session, viewer.telegram_id)} if contacts_visible else set()
+        {row["id"] for row in await _own_rows(session, viewer)} if contacts_visible else set()
     )
-    if not contacts_visible:
-        rows = [{**item, "responsible_name": None, "responsible_username": None} for item in rows]
+    rows = [_contacts(item, contacts_visible) for item in rows]
     bookings = [
         {
             **{key: value for key, value in item.items() if key != "created_by" or contacts_visible},
@@ -172,8 +190,14 @@ async def limits(
     user: User = Depends(current_webapp_user),
     session: AsyncSession = Depends(get_session),
 ) -> dict:
-    """Weekly and daily booking time left for one of the viewer's bands."""
-    return await booking_service.get_booking_limit_status(session, user.telegram_id, band_id, target_date)
+    """Weekly and daily booking time left for one of the viewer's bands, and whether the viewer may book past it."""
+    status = await booking_service.get_booking_limit_status(session, user.telegram_id, band_id, target_date)
+    band = await session.get(Band, band_id)
+    return {
+        **status,
+        "limit_minutes": status["weekly_limit_minutes"],
+        "can_exceed": await booking_service.can_exceed_limit(session, user, band),
+    }
 
 
 @router.post("/bookings", response_model=BookingRead)
@@ -194,11 +218,18 @@ async def create_booking(
     )
 
 
+async def _own_rows(session: AsyncSession, viewer: User) -> list[dict]:
+    """The viewer's own rehearsals: their bands' and their personal ones. Club work (closures, staff time) is not "mine"."""
+    rows = await booking_service.list_my_booking_rows(session, viewer.telegram_id)
+    band_ids = set(await session.scalars(select(BandMember.band_id).where(BandMember.user_id == viewer.id)))
+    return [row for row in rows if row["purpose"] != "staff" and (row["band_id"] is None or row["band_id"] in band_ids)]
+
+
 @router.get("/my-bookings")
 async def my_bookings(user: User = Depends(current_webapp_user), session: AsyncSession = Depends(get_session)) -> dict:
     """The viewer's upcoming bookings (made by them or by one of their bands), each with the right to change it."""
-    rows = await booking_service.list_my_booking_rows(session, user.telegram_id)
-    return {"bookings": [{**row, "booking_date": row["booking_date"].isoformat()} for row in rows]}
+    rows = await _own_rows(session, user)
+    return {"bookings": [{**_contacts(row), "booking_date": row["booking_date"].isoformat(), "is_mine": True} for row in rows]}
 
 
 @router.patch("/bookings/{booking_id}", response_model=BookingRead)
@@ -217,6 +248,8 @@ async def update_booking(
         payload.end_time,
         payload.purpose,
         payload.song_title,
+        change_owner="band_id" in payload.model_fields_set,
+        band_id=payload.band_id,
     )
 
 
@@ -348,33 +381,59 @@ async def take_waitlist(
     return await waitlist_service.take(session, user.telegram_id, entry_id)
 
 
-async def _band_payload(session: AsyncSession, viewer: User, band: Band, invite_visible: bool) -> dict:
+async def _band_payload(session: AsyncSession, viewer: User, band: Band, invite_visible: bool, schedule: list[dict]) -> dict:
     members = [
         {
             "id": member.id,
-            "name": person_name(member.user),
+            "telegram_id": member.user.telegram_id,
+            "name": display_name(member.user),
             "study_group": member.user.study_group,
             "telegram_username": member.user.telegram_username,
             "instrument_role": member.instrument_role,
             "is_owner": member.is_owner,
-            "is_responsible": member.user_id == band.responsible_user_id,
+            "is_responsible": False,  # no separate "responsible" role: whoever booked answers for the rehearsal
             "is_me": member.user_id == viewer.id,
         }
         for member in sorted(band.members, key=lambda item: (not item.is_owner, item.id))
     ]
+    leader = next((member.user for member in band.members if member.is_owner), None)
+    mine = next((member for member in band.members if member.user_id == viewer.id), None)
+    now = now_local()
     return {
         "id": band.id,
         "name": band.name,
         "group_title": band.group.title if band.group is not None else None,
         "invite_code": band.invite_code if invite_visible else None,
         "can_manage": await can_manage_band(session, viewer, band),
+        "my_role": "лидер" if mine is not None and mine.is_owner else "участник" if mine is not None else "админ клуба",
+        "leader_name": display_name(leader) if leader is not None else None,
+        "weekly_limit_minutes": await booking_service.get_weekly_booking_limit_minutes(session),
+        "week_used_minutes": await booking_service.get_band_booked_minutes_in_window(session, band.id, now),
         "members": members,
+        "upcoming": [item for item in schedule if item["band_id"] == band.id],
+        "concerts": [],  # numbers of the band in upcoming concerts: comes with the concerts' selection stage
     }
 
 
 async def _bands_payload(session: AsyncSession, viewer: User, bands: list[Band]) -> list[dict]:
     visible = await band_service.invite_code_visible_ids(session, viewer.telegram_id, bands)
-    return [await _band_payload(session, viewer, band, band.id in visible) for band in bands]
+    schedule = [_mini_booking(item, viewer) for item in await booking_service.list_schedule(session, viewer)]
+    own = await _own_rows(session, viewer)
+    own_ids = {row["id"] for row in own}
+    for item in schedule:
+        item["is_mine"] = item["id"] in own_ids
+    ordered = sorted(bands, key=lambda band: (not any(m.user_id == viewer.id and m.is_owner for m in band.members), band.id))
+    return [await _band_payload(session, viewer, band, band.id in visible, schedule) for band in ordered]
+
+
+def _mini_booking(item: dict, viewer: User | None) -> dict:
+    """A booking row as the Mini App reads it (dates and times as strings, the person who booked as the contact)."""
+    return {
+        **_contacts(item, viewer is not None),
+        "booking_date": item["booking_date"].isoformat(),
+        "start_time": item["start_time"].isoformat(),
+        "end_time": item["end_time"].isoformat(),
+    }
 
 
 @router.get("/bands")
@@ -486,7 +545,8 @@ async def me(
 ) -> dict:
     """Who is looking: profile, status, roles and language. Also answers for people who have not registered yet."""
     user = identity.user
-    if user is None:
+    if user is None or not (user.first_name and user.last_name and user.study_group):
+        # Not registered yet (or started in the bot and stopped before the name): the Mini App shows registration.
         return {
             "registered": False,
             "status": None,
@@ -499,6 +559,8 @@ async def me(
             "is_admin": False,
             "roles": [],
             "permissions": {},
+            "telegram_first_name": identity.telegram_user.get("first_name"),
+            "reminder_offsets": ["evening", "120"],
         }
     group = await session.get(Group, user.group_id) if user.group_id else None
     return {
@@ -517,14 +579,29 @@ async def me(
             {
                 "name": item.role.name,
                 "group": {"id": item.group.id, "slug": item.group.slug, "title": item.group.title} if item.group else None,
+                **role_service.role_rights(item.role),
             }
             for item in await role_service.user_assignments(session, user)
         ],
         "permissions": await permission_summary(session, user),
         "notifications_enabled": user.notifications_enabled,
         "rehearsal_reminders_enabled": user.rehearsal_reminders_enabled,
+        "band_notifications_enabled": user.band_notifications_enabled,
+        "reminder_offsets": user_service.reminder_offsets(user),
+        "applied_at": _local_iso(user.applied_at or user.created_at),
+        "pending_band": {"kind": user.pending_band_action, "name": user.pending_band_name} if user.pending_band_action else None,
         "bot_username": await bot_identity.bot_username(),  # for band invite links
     }
+
+
+def _local_iso(moment) -> str | None:
+    """A naive UTC column as club-local time, to the minute."""
+    if moment is None:
+        return None
+    from datetime import timezone
+    from zoneinfo import ZoneInfo
+
+    return moment.replace(tzinfo=timezone.utc).astimezone(ZoneInfo(settings.timezone)).replace(tzinfo=None).isoformat(timespec="minutes")
 
 
 @router.put("/me/notifications", response_model=WebAppNotificationSettings)
@@ -533,10 +610,12 @@ async def set_notifications(
     user: User = Depends(fresh_webapp_user),
     session: AsyncSession = Depends(get_session),
 ) -> dict:
-    updated = await user_service.update_profile(session, user.telegram_id, **payload.model_dump())
+    updated = await user_service.update_profile(session, user.telegram_id, **payload.model_dump(exclude_none=True))
     return {
         "notifications_enabled": updated.notifications_enabled,
         "rehearsal_reminders_enabled": updated.rehearsal_reminders_enabled,
+        "band_notifications_enabled": updated.band_notifications_enabled,
+        "reminder_offsets": user_service.reminder_offsets(updated),
     }
 
 

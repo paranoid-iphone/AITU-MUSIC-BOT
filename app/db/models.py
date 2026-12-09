@@ -124,6 +124,16 @@ class User(Base):
     approved_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
     approved_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     registration_retry_after: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    # Band news (someone joined, an invite, a changed role) are a separate switch from the rest of the bot's messages.
+    band_notifications_enabled: Mapped[bool] = mapped_column(Boolean, default=True, server_default=true())
+    # When to remind of a rehearsal: "evening" (20:00 the day before) and/or minutes before the start, comma separated.
+    reminder_offsets: Mapped[str] = mapped_column(String(60), default="evening,120", server_default="evening,120")
+    # A registration from the Mini App: when it was sent, and the band to join or create once it is approved.
+    applied_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    pending_band_action: Mapped[str | None] = mapped_column(String(10), nullable=True)  # "join" | "create"
+    pending_band_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    pending_band_name: Mapped[str | None] = mapped_column(String(150), nullable=True)
+    pending_band_role: Mapped[str | None] = mapped_column(String(80), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, onupdate=utcnow)
 
@@ -133,6 +143,31 @@ class User(Base):
     @property
     def profile_completed(self) -> bool:
         return bool(self.first_name and self.last_name and self.study_group and self.language)
+
+
+class AppNotice(Base):
+    """A copy of an important bot message shown on top of the Mini App's schedule until the person dismisses it."""
+
+    __tablename__ = "app_notices"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    text: Mapped[str] = mapped_column(String(1000))
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    dismissed_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+
+
+class ReminderSend(Base):
+    """One rehearsal reminder sent to one person at one of their chosen moments (`users.reminder_offsets`)."""
+
+    __tablename__ = "reminder_sends"
+    __table_args__ = (UniqueConstraint("booking_id", "user_id", "kind", name="uq_reminder_send"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    booking_id: Mapped[int] = mapped_column(ForeignKey("bookings.id"), index=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    kind: Mapped[str] = mapped_column(String(10))
+    sent_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
 
 
 class Band(Base):

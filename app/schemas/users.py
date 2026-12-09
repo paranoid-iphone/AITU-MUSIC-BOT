@@ -1,4 +1,5 @@
 from datetime import datetime
+from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, StrictBool
 
@@ -24,6 +25,9 @@ class WebAppNotificationSettings(BaseModel):
 
     notifications_enabled: StrictBool
     rehearsal_reminders_enabled: StrictBool
+    band_notifications_enabled: StrictBool | None = None
+    # "evening" (20:00 the day before) and/or minutes before the start; at least one
+    reminder_offsets: list[Literal["evening", "180", "120", "60", "30"]] | None = Field(default=None, min_length=1, max_length=5)
 
 
 class UserRead(BaseModel):
@@ -51,3 +55,33 @@ class UserModerationUpdate(BaseModel):
     admin_telegram_id: int
     target: str
     reason: str | None = Field(default=None, max_length=255)
+
+
+class WebAppProfileUpdate(BaseModel):
+    """Name and study group from the Mini App profile."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    first_name: str = Field(min_length=2, max_length=100)
+    last_name: str = Field(min_length=2, max_length=100)
+    study_group: str = Field(min_length=1, max_length=50)
+
+
+class WebAppLanguage(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    language: Literal["ru", "en", "kz"]
+
+
+class WebAppRegistration(BaseModel):
+    """A registration sent from the Mini App; the band is joined or created once an admin approves it."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    first_name: str = Field(min_length=2, max_length=100)
+    last_name: str = Field(min_length=2, max_length=100)
+    study_group: str = Field(min_length=1, max_length=50)
+    instrument_role: str | None = Field(default=None, max_length=80)
+    band_code: str | None = Field(default=None, max_length=30)
+    band_name: str | None = Field(default=None, max_length=150)
+    language: Literal["ru", "en", "kz"] | None = None

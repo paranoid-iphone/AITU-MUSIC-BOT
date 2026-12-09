@@ -2964,7 +2964,7 @@ function openApplyForm(concert) {
       await api(`/concerts/${concert.id}/applications`, { method: "POST", body: { band_id: who.value === "solo" ? null : Number(who.value), title: title.value.trim(),
         video: video.value(), member_ids: chosen.map(({ member }) => member.id) } });
     } catch (failure) {
-      error.textContent = failure.detail || "Не получилось подать номер.";
+      error.textContent = failureDetail(failure) || "Не получилось подать номер.";
       return;
     }
     closeSheet();
@@ -3058,7 +3058,7 @@ async function concertStep(concert, step, body = {}) {
   try {
     await api(`/concerts/${concert.id}/${step}`, { method: "POST", body });
   } catch (failure) {
-    toast(failure.detail || "Не получилось", true);
+    toast(failureDetail(failure) || "Не получилось", true);
     return false;
   }
   await render();
@@ -3287,7 +3287,7 @@ function openProfileForm(me) {
     const values = [first.value, last.value].map(cap);
     if (values.some((value) => value.length < 2)) { error.textContent = "Напишите и имя, и фамилию."; return; }
     if (values.some(looksLikeGroup)) { error.textContent = "Похоже на учебную группу — её укажите в поле ниже."; return; }
-    if (!/^[A-Za-zА-ЯЁа-яё-]+$/.test(values.join(""))) { error.textContent = "В имени и фамилии — только буквы."; return; }
+    if (!/^[\p{L}'’-]+$/u.test(values.join(""))) { error.textContent = "В имени и фамилии — только буквы."; return; }
     if (!group.value.trim()) { error.textContent = "Укажите учебную группу."; return; }
     await api("/me", { method: "PUT", body: { first_name: values[0], last_name: values[1], study_group: group.value.trim().toUpperCase() } });
     state.me = await loadMe();
@@ -3332,7 +3332,7 @@ function renderOnboarding(screen) {
       const values = [first.value, last.value].map(cap);
       if (values.some((value) => value.length < 2)) { error.textContent = "Напишите и имя, и фамилию."; return; }
       if (values.some(looksLikeGroup)) { error.textContent = "Похоже на учебную группу. Её укажите в поле «Учебная группа», а здесь — имя и фамилию."; return; }
-      if (!/^[A-Za-zА-ЯЁа-яё-]+$/.test(values.join(""))) { error.textContent = "В имени и фамилии — только буквы."; return; }
+      if (!/^[\p{L}'’-]+$/u.test(values.join(""))) { error.textContent = "В имени и фамилии — только буквы."; return; }
       if (!group.value.trim()) { error.textContent = "Укажите учебную группу."; return; }
       Object.assign(ob, { first: values[0], last: values[1], group: group.value.trim().toUpperCase(), step: 2 });
       render();
@@ -3346,14 +3346,14 @@ function renderOnboarding(screen) {
     const back = button("Назад", () => { ob.step = 1; render(); }, "btn secondary");
     async function finish(body) {
       try {
-        const result = await api("/register", { method: "POST", body: { first_name: ob.first, last_name: ob.last, study_group: ob.group, instrument_role: role.value.trim(), ...body } });
+        const result = await api("/register", { method: "POST", body: { first_name: ob.first, last_name: ob.last, study_group: ob.group, instrument_role: role.value.trim(), language: appLanguage(), ...body } });
         ob.step = 3;
         ob.joined = result.joined;
         ob.created = Boolean(body.band_name);
         state.me = await loadMe();
         render();
       } catch (failure) {
-        error.textContent = failure.detail || "Не получилось. Попробуйте ещё раз.";
+        error.textContent = failureDetail(failure) || "Не получилось. Попробуйте ещё раз.";
       }
     }
     if (ob.invite) {
@@ -3562,7 +3562,7 @@ async function openAssignForm(data, role) {
     try {
       await api("/admin/role-assignments", { method: "POST", body: { target: String(chosen.telegram_id), role_id: role.id, group_id: scope.value ? Number(scope.value) : null } });
     } catch (failure) {
-      error.textContent = failure.detail || "Не получилось выдать роль.";
+      error.textContent = failureDetail(failure) || "Не получилось выдать роль.";
       return;
     }
     closeSheet();
@@ -3814,6 +3814,12 @@ function isPending() {
   return Boolean(state.me && state.me.registered && state.me.status === "pending");
 }
 
+function appliedWhen(iso) {
+  if (!iso) return "";
+  const today = state.data ? state.data.today : new Date().toISOString().slice(0, 10);
+  return `${iso.slice(0, 10) === today ? "сегодня" : shortDate(iso.slice(0, 10))} в ${iso.slice(11, 16)}`;
+}
+
 function pendingCard() {
   if (!isPending()) return null;
   return el("section", { className: "card pending-card" }, [
@@ -3822,7 +3828,7 @@ function pendingCard() {
     state.me.pending_band ? el("p", { className: "pending-band", text: state.me.pending_band.kind === "join"
       ? `После одобрения вступите в «${state.me.pending_band.name}».` : `После одобрения создадим коллектив «${state.me.pending_band.name}».` }) : null,
     el("div", { className: "pending-meta" }, [
-      el("span", { text: `Подана сегодня в ${(state.me.applied_at || "2026-12-08T14:35").slice(11, 16)} · ${state.me.first_name} ${state.me.last_name}, ${state.me.study_group}` }),
+      el("span", { text: `Подана ${appliedWhen(state.me.applied_at)} · ${state.me.first_name} ${state.me.last_name}, ${state.me.study_group}` }),
       button("Исправить", () => openProfileForm(state.me), "link-btn"),
     ]),
   ]);
@@ -4189,6 +4195,14 @@ async function main() {
   const query = new URLSearchParams(location.search);
   const startParam = tg && tg.initDataUnsafe && tg.initDataUnsafe.start_param;
   const joinMatch = canBook() ? JOIN_PARAM.exec(startParam || (query.has("join") ? `join_${query.get("join")}` : "")) : null;
+  // A newcomer who opened a band's invite link: register first, then join it in one step (on approval).
+  const inviteMatch = state.me && !state.me.registered ? JOIN_PARAM.exec(startParam || (query.has("join") ? `join_${query.get("join")}` : "")) : null;
+  if (inviteMatch) {
+    try {
+      const invite = await api(`/invites/${encodeURIComponent(inviteMatch[1])}`);
+      state.onboard = { step: 1, first: "", last: "", group: "", path: "", code: "", band: "", role: "", invite };
+    } catch (_) { /* an old or mistyped link: register without the band */ }
+  }
   if (ADMIN_TABS.includes(query.get("tab"))) state.adminTab = query.get("tab");
   if (query.get("view") === "actions" && state.me && canAnywhere("audit.view")) state.historyView = "actions";
   if (query.get("mode") === "takeover" && canTakeOver()) state.takeover = true; // the DSVR button of the bot

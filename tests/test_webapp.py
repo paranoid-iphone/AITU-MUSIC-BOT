@@ -243,7 +243,7 @@ async def test_schedule_shows_who_booked_to_approved_members_only(client, sessio
     anonymous = (await client.get("/webapp/api/schedule")).json()["bookings"][0]
     assert "created_by" not in anonymous
     member = (await client.get("/webapp/api/schedule", headers=tg(leader.telegram_id))).json()["bookings"][0]
-    assert member["created_by"] == "Петров Иван"
+    assert member["created_by"] == "Иван Петров"  # the Mini App writes "First Last"
 
 
 async def test_my_bands_lists_only_own_bands_and_personal_flag(client, session, make_user, make_band, freeze_now):

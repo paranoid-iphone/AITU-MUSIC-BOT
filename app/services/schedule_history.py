@@ -70,6 +70,13 @@ def owner_kind(item: ScheduleChange) -> str:
     return "band"
 
 
+def display_name(user: User | None) -> str:
+    """"First Last", as the Mini App shows people (the journals and the sheet keep "Last First")."""
+    if user is None:
+        return "система"
+    return f"{user.first_name or ''} {user.last_name or ''}".strip() or user.telegram_username or str(user.telegram_id)
+
+
 def person_name(user: User | None) -> str:
     if user is None:
         return "система"

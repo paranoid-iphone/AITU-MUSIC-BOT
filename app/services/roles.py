@@ -115,10 +115,15 @@ async def user_assignments(session: AsyncSession, user: User) -> list[RoleAssign
     result = await session.execute(
         select(RoleAssignment)
         .where(RoleAssignment.user_id == user.id)
-        .options(selectinload(RoleAssignment.role), selectinload(RoleAssignment.group))
+        .options(selectinload(RoleAssignment.role).selectinload(Role.permissions), selectinload(RoleAssignment.group))
         .order_by(RoleAssignment.id)
     )
     return list(result.scalars())
+
+
+def role_rights(role: Role) -> dict:
+    """What a role allows, for the badge that explains it: the system role holds the whole catalog."""
+    return {"is_system": role.is_system, "permissions": [] if role.is_system else sorted(item.permission for item in role.permissions)}
 
 
 async def list_roles(session: AsyncSession, actor_telegram_id: int) -> list[dict]:

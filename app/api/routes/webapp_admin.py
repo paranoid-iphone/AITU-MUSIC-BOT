@@ -10,10 +10,11 @@ from zoneinfo import ZoneInfo
 from fastapi import APIRouter, Depends, Query
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
 
 from app.api.webapp_auth import current_webapp_user, fresh_webapp_user
 from app.core.config import settings
-from app.db.models import Group, User, UserStatus
+from app.db.models import BandMember, Group, User, UserStatus
 from app.db.session import get_session
 from app.schemas.webapp_admin import (
     WebAppDayUpdate,
@@ -74,12 +75,26 @@ def _group_payload(group: Group | None) -> dict | None:
     return {"id": group.id, "slug": group.slug, "title": group.title} if group else None
 
 
+async def person_bands(session: AsyncSession, user: User) -> list[dict]:
+    """The bands someone plays in, in the order they joined: name, their part and whether they lead it."""
+    rows = await session.scalars(
+        select(BandMember).where(BandMember.user_id == user.id).options(selectinload(BandMember.band)).order_by(BandMember.id)
+    )
+    return [{"name": item.band.name, "role": item.instrument_role, "lead": item.is_owner} for item in rows if item.band is not None]
+
+
 async def person(session: AsyncSession, user: User) -> dict:
     group = await session.get(Group, user.group_id) if user.group_id else None
     held = await role_service.user_assignments(session, user)
     return {
         "roles": [
-            {"assignment_id": item.id, "role_id": item.role_id, "name": item.role.name, "group": _group_payload(item.group)}
+            {
+                "assignment_id": item.id,
+                "role_id": item.role_id,
+                "name": item.role.name,
+                "group": _group_payload(item.group),
+                **role_service.role_rights(item.role),
+            }
             for item in held
         ],
         "telegram_id": user.telegram_id,
@@ -90,7 +105,8 @@ async def person(session: AsyncSession, user: User) -> dict:
         "group": _group_payload(group),
         "status": user.status,
         "moderation_reason": user.moderation_reason,
-        "created_at": user.created_at.isoformat(timespec="seconds"),
+        "created_at": (user.applied_at or user.created_at).isoformat(timespec="seconds"),  # the card's «Заявка от»
+        "bands": await person_bands(session, user),
     }
 
 

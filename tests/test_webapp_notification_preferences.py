@@ -16,7 +16,7 @@ async def test_member_edits_own_notification_settings_only(client, make_user):
     assert (await client.put(route, headers=tg(member.telegram_id), json=fields)).status_code == 422
     updated = await client.put(route, headers=tg(member.telegram_id), json=payload)
     assert updated.status_code == 200
-    assert updated.json() == payload
+    assert updated.json().items() >= payload.items()
     me = (await client.get("/webapp/api/me", headers=tg(member.telegram_id))).json()
     untouched = (await client.get("/webapp/api/me", headers=tg(other.telegram_id))).json()
     assert all(me[key] is False and untouched[key] is True for key in payload)

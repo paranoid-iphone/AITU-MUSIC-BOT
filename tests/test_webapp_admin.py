@@ -11,7 +11,7 @@ from tests.test_webapp import client, tg  # noqa: F401  (`client` is a fixture)
 from tests.test_webapp_auth import init_data
 
 API = "/webapp/api/admin"
-APPROVED_TEXT = "Ваша регистрация одобрена. Теперь доступны все функции AITU Music Club Bot."
+APPROVED_TEXT = "Заявку одобрили — добро пожаловать в AITU Music Club. Теперь можно бронировать зал."
 REJECTED_TEXT = (
     "Ваша регистрация отклонена, но это не бан.\n"
     "Повторно подать заявку можно после: {retry_after}.\n"

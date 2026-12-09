@@ -154,7 +154,7 @@
   "webapp.error.code.band_not_found": "Коллектив не найден.",
   "webapp.error.code.member_not_found": "Участник не найден.",
   "webapp.error.code.user_not_found": "Пользователь не найден.",
-  "webapp.error.code.invite_not_found": "Код приглашения не найден.",
+  "webapp.error.code.invite_not_found": "Код не найден. Проверьте его у лидера коллектива.",
   "webapp.error.code.entry_not_found": "Запись в очереди не найдена.",
   "webapp.error.code.request_not_found": "Просьба о переносе не найдена.",
   "webapp.error.code.request_closed": "Эта просьба уже закрыта.",
@@ -466,5 +466,7 @@
   "webapp.admin.history.action.preempted": "вытеснил(а) бронь (ДСВР)",
   "webapp.admin.history.action.auto_assigned": "авто-распределение",
   "webapp.admin.history.action.restored": "восстановил(а) бронь из Sheets",
-  "webapp.nav.concerts": "Концерты"
+  "webapp.nav.concerts": "Концерты",
+  "webapp.error.code.already_registered": "Вы уже зарегистрированы.",
+  "webapp.error.code.notice_not_found": "Сообщение уже скрыто."
 }

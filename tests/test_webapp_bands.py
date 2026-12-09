@@ -30,7 +30,7 @@ async def test_bands_list_shows_members_and_hides_the_code_from_plain_members(cl
     assert [item["name"] for item in as_leader] == ["Rockers"]
     assert as_leader[0]["invite_code"] == code and as_leader[0]["can_manage"] is True
     assert [(m["is_owner"], m["is_responsible"], m["is_me"]) for m in as_leader[0]["members"]] == [
-        (True, True, True),
+        (True, False, True),  # the Mini App has no "responsible" role: whoever booked answers for a rehearsal
         (False, False, False),
     ]
     assert as_leader[0]["members"][1]["instrument_role"] == "bass"
@@ -63,7 +63,7 @@ async def test_create_band_makes_the_viewer_leader_and_responsible(client, make_
     assert response.status_code == 200, response.text
     band = response.json()
     assert band["name"] == "New band" and band["invite_code"] and band["can_manage"] is True
-    assert (band["members"][0]["is_owner"], band["members"][0]["is_responsible"], band["members"][0]["instrument_role"]) == (True, True, "drums")
+    assert (band["members"][0]["is_owner"], band["members"][0]["instrument_role"]) == (True, "drums")
     assert band["group_title"]
 
 
@@ -103,7 +103,9 @@ async def test_leader_renames_sets_roles_and_responsible(client, session, make_u
     assert [m["instrument_role"] for m in role.json()["members"] if not m["is_owner"]] == ["vocals"]
 
     responsible = await client.patch(f"/webapp/api/bands/{band.id}/responsible", json={"member_id": target.id}, headers=headers)
-    assert [(m["is_owner"], m["is_responsible"]) for m in responsible.json()["members"]] == [(True, False), (False, True)]
+    assert responsible.status_code == 200
+    await session.refresh(band)
+    assert band.responsible_user_id == member.id  # kept for the bot; the Mini App does not show it
 
 
 async def test_leader_hands_over_leadership(client, session, make_user, make_band):
@@ -165,8 +167,8 @@ async def test_removing_the_responsible_member_hands_it_back_to_the_leader(clien
     await client.patch(f"/webapp/api/bands/{band.id}/responsible", json={"member_id": target.id}, headers=headers)
     await client.delete(f"/webapp/api/bands/{band.id}/members/{target.id}", headers=headers)
     session.expire(band, ["members"])  # a real request would open a new session
-    band_after = (await client.get("/webapp/api/bands", headers=headers)).json()["bands"][0]
-    assert [(m["is_owner"], m["is_responsible"]) for m in band_after["members"]] == [(True, True)]
+    await session.refresh(band)
+    assert band.responsible_user_id == leader.id
 
 
 async def test_deleting_a_band_cancels_its_future_bookings(client, session, make_user, make_band, freeze_now, published):

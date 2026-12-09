@@ -8,7 +8,7 @@ from fastapi import FastAPI, Request
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
-from app.api.routes import admin, bands, bookings, events, groups, move_requests, planning, users, waitlist, webapp, webapp_admin
+from app.api.routes import admin, bands, bookings, events, groups, move_requests, planning, users, waitlist, webapp, webapp_admin, webapp_club
 from app.core.config import settings
 from app.core.logging_setup import setup_logging
 from app.db.session import prepare_database
@@ -188,6 +188,7 @@ app.mount("/webapp/static", RevalidatingStaticFiles(directory=WEBAPP_DIR), name=
 
 app.include_router(webapp.router)
 app.include_router(webapp_admin.router)
+app.include_router(webapp_club.router)
 app.include_router(users.router, prefix="/users", tags=["users"])
 app.include_router(groups.router, prefix="/groups", tags=["groups"])
 app.include_router(planning.router, prefix="/planning", tags=["planning"])

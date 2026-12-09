@@ -90,10 +90,12 @@ that started in the last 2 h with a free slot +7 days it sets `bookings.repeat_o
 (`repeat_offers.repeat_booking` → `create_booking`, the date is derived server-side).
 
 Rehearsal reminders: the job `run_rehearsal_reminders` (every 5 min) calls `services/reminders.send_reminders`, which queues a
-`rehearsal_reminder` outbox event at `EVENING_AT` (20:00) the day before and `SOON_BEFORE` (2 h) ahead, to the band's members and
-responsible person (the author for a personal booking; staff skipped), marking `bookings.reminded_evening_at` / `reminded_soon_at`.
-Recipients need `notifications_enabled` and `users.rehearsal_reminders_enabled`; `update_booking` clears both marks when the slot
-moves. The bot shows the reminder with a `reminders:off` button (`handlers_reminders.py`) and a `profile:reminders` switch in the profile.
+`rehearsal_reminder` outbox event at the moments each person chose in the Mini App profile (`users.reminder_offsets`: `evening` =
+`EVENING_AT` 20:00 the day before, and/or 180 / 120 / 60 / 30 min ahead; default `evening,120`), to the band's members and
+responsible person (the author for a personal booking; staff skipped). `reminder_sends` (booking, user, kind) remembers what went out;
+several moments due at once make one message; `update_booking` deletes those rows (and the old `reminded_*_at` marks) when the slot moves.
+Recipients need `notifications_enabled` and `users.rehearsal_reminders_enabled`. The bot shows the reminder with a `reminders:off`
+button (`handlers_reminders.py`) and a `profile:reminders` switch in the profile.
 
 "Ask to move": a member who needs a slot held by someone else's booking proposes a free slot of the same length
 (`services/move_requests.py`, table `move_requests`). The band's responsible person gets a
@@ -120,6 +122,21 @@ math; days of a week that is still "collecting" are closed for manual booking (`
 A cron job (APScheduler, started in `on_startup`) runs the allocation on Sunday at `ALLOCATION_TIME`;
 `catch_up_allocations` runs on startup for missed weeks. `WEEKLY_PLANNING_ENABLED=false` skips that job and the
 closing of future days (the scheduler itself still runs for the repeat-offer job).
+
+### Mini App of the club mockup (`webapp_club.py`, migration 0007)
+
+The interface is the approved club mockup (`app/webapp/static`); `routes/webapp_club.py` serves what it needs beyond the older
+endpoints. A newcomer registers in the app (`POST /register` → `users.register_from_app`: name, study group, language and the band
+to join by code or to create, kept in `users.pending_band_*` until approval; outbox `registration` → `notify_admins_about_app_registration`).
+`approve_user` applies the pending band (`_apply_pending_band`: join with a band-news notice to members, or create the band) and tells
+the person. `services/notices.tell` stores an `app_notices` row shown above the schedule (`/notices`) and sends it through the bot when
+notifications are on (band news also need `band_notifications_enabled`). Pending viewers may read `/notices` and the dress banner and
+change their own name, group and language (`fresh_webapp_identity`). "Mine" in the app is the viewer's bands' and personal
+rehearsals only (`webapp._own_rows`: no staff time, no band they do not play in). In the app whoever booked answers for a rehearsal
+(`_contacts`: `responsible_*` = the booker, `contact_alt` when they have no @tag); editing a booking may move it to another band or make
+it personal (`update_booking(change_owner=True)`, `owner_options`); `bookings.manage` holders may book past a band's weekly limit
+(«сверх лимита» in the history). The admin user list puts applications first, oldest first. Concerts' selection/order and the admin
+journal/hours screens of the mockup are not served yet (`/concerts/today-dress` returns no items).
 
 ### Moderation side effects, registration notices, journals
 

@@ -154,7 +154,7 @@
   "webapp.error.code.band_not_found": "Band not found.",
   "webapp.error.code.member_not_found": "Member not found.",
   "webapp.error.code.user_not_found": "User not found.",
-  "webapp.error.code.invite_not_found": "Invite code not found.",
+  "webapp.error.code.invite_not_found": "Code not found. Check it with the band leader.",
   "webapp.error.code.entry_not_found": "Waiting-list entry not found.",
   "webapp.error.code.request_not_found": "Move request not found.",
   "webapp.error.code.request_closed": "This request is already closed.",
@@ -466,5 +466,7 @@
   "webapp.admin.history.action.preempted": "preempted a booking (DSVR)",
   "webapp.admin.history.action.auto_assigned": "automatic allocation",
   "webapp.admin.history.action.restored": "restored a booking from Sheets",
-  "webapp.nav.concerts": "Concerts"
+  "webapp.nav.concerts": "Concerts",
+  "webapp.error.code.already_registered": "You are already registered.",
+  "webapp.error.code.notice_not_found": "The message is already hidden."
 }

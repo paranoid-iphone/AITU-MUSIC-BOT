@@ -51,6 +51,14 @@ async def deliver(bot: Bot, event: dict, refresher: MenuRefresher) -> None:
     if event.get("type") == "schedule_changed":
         refresher.mark_dirty()
         return
+    if event.get("type") == "registration":
+        from app.bot.handlers import notify_admins_about_app_registration
+
+        try:
+            await notify_admins_about_app_registration(bot, event["telegram_id"])
+        except Exception as exc:  # the backend is down or the user is gone: the start digest still lists the request
+            logger.warning("Could not announce the registration of %s: %s", event["telegram_id"], exc)
+        return
     message = _message(event)
     if message is None:
         logger.warning("Unknown outbox event: %s", event.get("type"))

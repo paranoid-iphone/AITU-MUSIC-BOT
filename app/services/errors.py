@@ -78,6 +78,8 @@ _FIXED_MESSAGES = (
     ("proposal_length", "The proposed slot must be as long as the booking"),
     ("proposal_same", "The proposed slot is the current one"),
     ("already_waiting", "You are already waiting for this time"),
+    ("already_registered", "You are already registered"),
+    ("notice_not_found", "Notice not found"),
     ("time_is_free", "This time is free: book it directly"),
     ("staff_time", "This time is held by the studio staff"),
     # administration

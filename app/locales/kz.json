@@ -154,7 +154,7 @@
   "webapp.error.code.band_not_found": "Топ табылмады.",
   "webapp.error.code.member_not_found": "Мүше табылмады.",
   "webapp.error.code.user_not_found": "Пайдаланушы табылмады.",
-  "webapp.error.code.invite_not_found": "Шақыру коды табылмады.",
+  "webapp.error.code.invite_not_found": "Код табылмады. Оны ұжым жетекшісінен тексеріңіз.",
   "webapp.error.code.entry_not_found": "Кезектегі жазба табылмады.",
   "webapp.error.code.request_not_found": "Ауыстыру сұранысы табылмады.",
   "webapp.error.code.request_closed": "Бұл сұраныс жабылған.",
@@ -466,5 +466,7 @@
   "webapp.admin.history.action.preempted": "броньды ығыстырды (ДСВР)",
   "webapp.admin.history.action.auto_assigned": "авто-бөлу",
   "webapp.admin.history.action.restored": "броньды Sheets-тен қалпына келтірді",
-  "webapp.nav.concerts": "Концерттер"
+  "webapp.nav.concerts": "Концерттер",
+  "webapp.error.code.already_registered": "Сіз тіркелгенсіз.",
+  "webapp.error.code.notice_not_found": "Хабарлама жасырылған."
 }

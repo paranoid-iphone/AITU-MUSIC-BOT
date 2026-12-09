@@ -123,6 +123,8 @@ async def update_profile(
     notifications_enabled: bool | None = None,
     group_id: int | None = None,
     rehearsal_reminders_enabled: bool | None = None,
+    band_notifications_enabled: bool | None = None,
+    reminder_offsets: list[str] | None = None,
 ) -> User:
     user = await get_user_by_telegram_id(session, telegram_id)
     if user is None:
@@ -144,6 +146,10 @@ async def update_profile(
         user.notifications_enabled = notifications_enabled
     if rehearsal_reminders_enabled is not None:
         user.rehearsal_reminders_enabled = rehearsal_reminders_enabled
+    if band_notifications_enabled is not None:
+        user.band_notifications_enabled = band_notifications_enabled
+    if reminder_offsets is not None:
+        user.reminder_offsets = ",".join(dict.fromkeys(reminder_offsets))
     if group_id is not None:
         if user.status == UserStatus.APPROVED.value and user.group_id not in (None, group_id):
             raise ForbiddenError("Group can be changed only by an admin")
@@ -151,6 +157,15 @@ async def update_profile(
     await outbox.commit_and_publish(session)
     await session.refresh(user)
     return user
+
+
+REMINDER_KINDS = ("evening", "180", "120", "60", "30")
+
+
+def reminder_offsets(user: User) -> list[str]:
+    """The moments a person is reminded of a rehearsal, in a fixed order; the default when none is valid."""
+    chosen = set((user.reminder_offsets or "").split(","))
+    return [kind for kind in REMINDER_KINDS if kind in chosen] or ["evening", "120"]
 
 
 async def _guard_banned_or_deleted(session: AsyncSession, admin: User, target: User) -> None:
@@ -233,6 +248,12 @@ async def search_users(
     for user in scoped:
         counts[user.status] = counts.get(user.status, 0) + 1
     users = [user for user in scoped if status is None or user.status == status]
+    # applications wait on top as a queue (the longest waiting first), everyone else in the order they joined
+    def queue_position(user: User) -> tuple:
+        waiting = user.status == UserStatus.PENDING.value
+        return (not waiting, (user.applied_at if waiting else None) or user.created_at, user.id)
+
+    users.sort(key=queue_position)
     needle = (query or "").strip().lstrip("@").lower()
     if needle:
         users = [
@@ -272,10 +293,102 @@ async def approve_user(session: AsyncSession, admin_telegram_id: int, target_ide
         f"Одобрил регистрацию: @{target.telegram_username or target.telegram_id}",
     )
     if not already_approved:
-        _notify(session, target, "Ваша регистрация одобрена. Теперь доступны все функции AITU Music Club Bot.")
+        joined = await _apply_pending_band(session, target)
+        from app.services import notices
+
+        notices.tell(session, target, f"Заявку одобрили — добро пожаловать в AITU Music Club. Теперь можно бронировать зал.{joined}")
     await session.commit()
     await session.refresh(target)
     return target
+
+
+async def _apply_pending_band(session: AsyncSession, user: User) -> str:
+    """On approval: join the band from the invite (its members are told) or create the band named at registration.
+    Returns the sentence added to the approval message."""
+    from app.db.models import Band, BandMember
+    from app.services import notices
+    from app.services.audit import log_action
+
+    action, band_id, name, role = user.pending_band_action, user.pending_band_id, user.pending_band_name, user.pending_band_role
+    user.pending_band_action = user.pending_band_id = user.pending_band_name = user.pending_band_role = None
+    role = role or "участник"
+    if action == "join" and band_id is not None:
+        band = await session.scalar(select(Band).where(Band.id == band_id).options(selectinload(Band.members).selectinload(BandMember.user)))
+        if band is None or any(member.user_id == user.id for member in band.members):
+            return ""
+        for member in band.members:
+            if member.user is not None and member.user.status == UserStatus.APPROVED.value:
+                notices.tell(session, member.user, f"Новый участник в коллективе «{band.name}»: {_display(user)} · {role}", band_news=True)
+        session.add(BandMember(band_id=band.id, user_id=user.id, instrument_role=role))
+        await log_action(session, user.id, "band.join", "band", band.id, f"Вступил(а) в коллектив «{band.name}» по приглашению")
+        return f" Вы в коллективе «{band.name}»."
+    if action == "create" and name:
+        band = Band(name=name, creator_id=user.id, group_id=user.group_id, responsible_user_id=user.id)
+        session.add(band)
+        await session.flush()
+        session.add(BandMember(band_id=band.id, user_id=user.id, instrument_role=role, is_owner=True))
+        await log_action(session, user.id, "band.create", "band", band.id, f"Создал(а) коллектив «{name}»")
+        return f" Коллектив «{name}» создан — пригласите остальных."
+    return ""
+
+
+def _display(user: User) -> str:
+    return f"{user.first_name or ''} {user.last_name or ''}".strip() or user.telegram_username or str(user.telegram_id)
+
+
+async def register_from_app(
+    session: AsyncSession,
+    telegram_user: dict,
+    first_name: str,
+    last_name: str,
+    study_group: str,
+    instrument_role: str | None,
+    band_code: str | None,
+    band_name: str | None,
+    language: str | None,
+) -> tuple[User, str | None]:
+    """A registration sent from the Mini App: name, study group and the band to join or create once approved.
+    Returns the user and the band's name (None without one)."""
+    from app.db.models import Band, Group
+
+    telegram_id = int(telegram_user["id"])
+    user = await get_user_by_telegram_id(session, telegram_id)
+    if user is None or user.status == UserStatus.DELETED.value:
+        name = " ".join(part for part in (telegram_user.get("first_name"), telegram_user.get("last_name")) if part) or None
+        user = await upsert_telegram_user(session, telegram_id, telegram_user.get("username"), name)
+    if user.status == UserStatus.BANNED.value:
+        raise ForbiddenError("User is banned")
+    if user.status == UserStatus.APPROVED.value:
+        raise ConflictError("You are already registered")
+    if user.status == UserStatus.REJECTED.value and user.registration_retry_after and user.registration_retry_after > now_local():
+        raise ConflictError(f"You can submit again after {format_moment(user.registration_retry_after)}")
+    band = None
+    if band_code:
+        band = await session.scalar(select(Band).where(Band.invite_code == band_code.strip().upper()))
+        if band is None:
+            raise NotFoundError("Invite code not found")
+    user.first_name, user.last_name, user.study_group = first_name, last_name, study_group
+    if language:
+        user.language = language
+    if band is not None:
+        user.group_id = band.group_id
+        user.pending_band_action, user.pending_band_id, user.pending_band_name = "join", band.id, band.name
+    elif band_name:
+        user.pending_band_action, user.pending_band_id, user.pending_band_name = "create", None, band_name.strip()
+    else:
+        user.pending_band_action = user.pending_band_id = user.pending_band_name = None
+    user.pending_band_role = (instrument_role or "").strip() or None
+    if user.group_id is None:
+        default = await session.scalar(select(Group).order_by(Group.id))  # the bot asks for it; the app joins the first group
+        user.group_id = default.id if default is not None else None
+    user.status = UserStatus.PENDING.value
+    user.moderation_reason = None
+    user.registration_retry_after = None
+    user.applied_at = utcnow()
+    outbox.queue_registration(session, telegram_id)
+    await outbox.commit_and_publish(session)
+    await session.refresh(user)
+    return user, user.pending_band_name
 
 
 async def reject_user(session: AsyncSession, admin_telegram_id: int, target_identifier: str, reason: str | None) -> User:

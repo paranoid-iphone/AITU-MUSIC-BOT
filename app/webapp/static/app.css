@@ -468,6 +468,15 @@ body { --col: 1240px; }
 @keyframes spot { 50% { outline-color: transparent; } }
 @media (prefers-reduced-motion: reduce) { .spot { animation: none; } }
 
+
+.legend .hours-chip { margin-right: 2px; }
+.card .btn.secondary { border: 1px solid var(--line); background: var(--bg); }
+.card .band-title + .meta { margin: 0 0 8px; }
+.confirm-intro { margin: 0 4px 12px; font-size: 14px; }
+.concert-nav a { white-space: nowrap; }
+.concert-card .status + .meta { margin: 6px 0 0; }
+.toast { text-align: center; }
+
 /* ---------- round 2 ---------- */
 :root { --mine-line: #7a55d3; --mine: color-mix(in srgb, #7a55d3 20%, var(--bg)); }
 .event.mine { border-left-color: var(--mine-line); background: var(--mine); }
@@ -774,10 +783,6 @@ td.off { cursor: help; }
 #app .schedule td.free { cursor: pointer; }
 #app .schedule td.free:hover { background: color-mix(in srgb, var(--accent) 8%, var(--bg)); }
 
-/* block: two lines in the grid, the rest is in the booking card */
-#app .event :is(.resp, .purpose) { display: none; }
-#app .event .song { margin-bottom: 4px; font-size: 14px; line-height: 1.25; }
-#app .event .band { font-size: 12px; font-weight: 500; line-height: 1.3; }
 
 /* status: quiet text with a dot; only what needs action keeps a plaque */
 #app :is(.status, .role-tag, .always):not(.st-pending) {

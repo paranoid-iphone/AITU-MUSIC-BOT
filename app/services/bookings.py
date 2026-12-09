@@ -1,6 +1,6 @@
 from datetime import date, datetime, time, timedelta
 
-from sqlalchemy import or_, select, text
+from sqlalchemy import delete, or_, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -8,7 +8,7 @@ from app.core.timezone import now_local
 from app.db.models import AvailableDay, Band, BandMember, Booking, BookingStatus, ClubSetting
 from app.services.outbox import commit_and_publish
 from app.services.permissions import can_manage_schedule, has_permission, holds_admin_role, require_permission
-from app.services.schedule_history import person_name, record_change, snapshot
+from app.services.schedule_history import display_name, person_name, record_change, snapshot
 from app.services.weeks import is_date_open_for_booking
 from app.services.errors import ConflictError, ForbiddenError, NotFoundError
 from app.services.users import get_user_by_telegram_id, require_approved
@@ -84,8 +84,27 @@ def booking_contact(booking: Booking):
     return booking.created_by
 
 
+def booking_people(booking: Booking) -> dict:
+    """Who answers for a booking in the Mini App: the person who made it. Without a @tag, the band's leader
+    (or another member) who has one is offered for writing instead."""
+    booker = booking.created_by
+    alt = None
+    if booker is not None and not booker.telegram_username and booking.band is not None:
+        members = sorted(booking.band.members, key=lambda item: (not item.is_owner, item.id))
+        found = next((item.user for item in members if item.user is not None and item.user.telegram_username and item.user_id != booker.id), None)
+        if found is not None:
+            alt = {"telegram_id": found.telegram_id, "name": display_name(found), "username": found.telegram_username}
+    return {
+        "booker_tid": booker.telegram_id if booker is not None else None,
+        "booker_name": display_name(booker) if booker is not None else None,
+        "booker_username": booker.telegram_username if booker is not None else None,
+        "contact_alt": alt,
+    }
+
+
 def _booking_load_options():
     return (
+        selectinload(Booking.band).selectinload(Band.members).selectinload(BandMember.user),
         selectinload(Booking.band).selectinload(Band.responsible),
         selectinload(Booking.band).selectinload(Band.group),
         selectinload(Booking.created_by),
@@ -350,6 +369,12 @@ async def get_band_booked_minutes_on_date(
     return sum(_duration_minutes(booking.start_time, booking.end_time) for booking in result.scalars())
 
 
+async def can_exceed_limit(session: AsyncSession, user, band: Band | None) -> bool:
+    """Holders of `bookings.manage` (for the club or the band's group) may book past a band's weekly limit;
+    the history marks such a booking «сверх лимита»."""
+    return band is not None and await has_permission(session, user, "bookings.manage", band.group_id)
+
+
 async def get_booking_limit_status(session: AsyncSession, telegram_id: int, band_id: int, target_date: date | None = None) -> dict:
     user = await get_user_by_telegram_id(session, telegram_id)
     if user is None:
@@ -413,12 +438,15 @@ async def create_booking(
     slots = await list_available_slots(session, booking_date, duration, band_id)
     if not any(slot["start_time"] == start_time and slot["end_time"] == end_time for slot in slots):
         raise ConflictError("Slot is not available")
+    over_limit = False
     if band_id is not None:
         now = now_local()
         weekly_limit = await get_weekly_booking_limit_minutes(session)
         used_minutes = await get_band_booked_minutes_in_window(session, band_id, now)
         if used_minutes + duration > weekly_limit:
-            raise ConflictError(f"Weekly booking limit exceeded: {weekly_limit / 60:g}h per band")
+            if not await can_exceed_limit(session, user, await session.get(Band, band_id)):
+                raise ConflictError(f"Weekly booking limit exceeded: {weekly_limit / 60:g}h per band")
+            over_limit = True
     booking = Booking(
         band_id=band_id,
         created_by_id=user.id,
@@ -436,9 +464,10 @@ async def create_booking(
         "booking.create",
         "booking",
         booking.id,
-        f"Создал бронь: {'личная' if band_id is None else f'коллектив #{band_id}'}, {booking_date.isoformat()} {start_time.strftime('%H:%M')}-{end_time.strftime('%H:%M')}, {song_title or 'песня не указана'}",
+        f"Создал бронь: {'личная' if band_id is None else f'коллектив #{band_id}'}, {booking_date.isoformat()} {start_time.strftime('%H:%M')}-{end_time.strftime('%H:%M')}, {song_title or 'песня не указана'}"
+        + (" (сверх лимита)" if over_limit else ""),
     )
-    await record_change(session, booking, "created", user)
+    await record_change(session, booking, "created", user, reason="сверх лимита" if over_limit else None)
     await commit_and_publish(session)
     await session.refresh(booking)
     return booking
@@ -671,9 +700,12 @@ async def update_booking(
     song_title: str | None = None,
     authorized: bool = False,
     commit: bool = True,
+    change_owner: bool = False,
+    band_id: int | None = None,
 ) -> Booking:
     """Edit a booking. `authorized` skips the rights check for callers that did their own (an accepted move
-    request); `commit=False` leaves the transaction open so the caller can commit it together with its own rows."""
+    request); `commit=False` leaves the transaction open so the caller can commit it together with its own rows.
+    With `change_owner` the booking moves to `band_id` (None: a personal rehearsal of the person who booked it)."""
     from app.services.audit import log_action
 
     user = await get_user_by_telegram_id(session, telegram_id)
@@ -695,6 +727,12 @@ async def update_booking(
         raise ConflictError("Cancelled booking cannot be changed")
     _ensure_booking_not_past(booking)
     before = snapshot(booking)
+    if change_owner and band_id != booking.band_id:
+        await _change_owner(session, user, booking, band_id, start_time or booking.start_time, end_time or booking.end_time)
+        if band_id is None:
+            purpose = "personal"
+        elif (purpose or booking.purpose) == "personal":
+            purpose = "self"  # a personal rehearsal handed to a band becomes the band's own; a concert one stays a concert one
     if purpose is not None:
         if booking.band_id is not None and purpose in {"staff", "personal"}:
             raise ConflictError("Band booking must use concert or self purpose")
@@ -737,12 +775,70 @@ async def update_booking(
     if old_slot != (booking.booking_date, booking.start_time, booking.end_time):
         await _offer_freed(session, [old_slot])
         booking.reminded_evening_at = booking.reminded_soon_at = None  # remind about the new time (services/reminders.py)
+        from app.db.models import ReminderSend
+
+        await session.execute(delete(ReminderSend).where(ReminderSend.booking_id == booking.id))
     if commit:
         await commit_and_publish(session)
         await session.refresh(booking)
     else:
         await session.flush()
     return booking
+
+
+async def _change_owner(session: AsyncSession, user, booking: Booking, band_id: int | None, start: time, end: time) -> None:
+    """Move a booking to another band or make it a personal rehearsal; the new band's weekly limit must cover it."""
+    if booking.purpose == "staff":
+        raise ConflictError("This booking cannot be moved")
+    if band_id is None:
+        if not await personal_bookings_are_enabled(session):
+            raise ForbiddenError("Personal bookings are disabled")
+        booking.band_id = None
+        booking.band = None
+        return
+    band = await session.get(Band, band_id)
+    if band is None:
+        raise NotFoundError("Band not found")
+    member = await session.scalar(select(BandMember).where(BandMember.band_id == band_id, BandMember.user_id == user.id))
+    if member is None and not await has_permission(session, user, "bookings.manage", band.group_id):
+        raise ForbiddenError("You are not a member of this band")
+    limit = await get_weekly_booking_limit_minutes(session)
+    used = await get_band_booked_minutes_in_window(session, band_id, now_local(), booking.id)
+    if used + _duration_minutes(start, end) > limit and not await can_exceed_limit(session, user, band):
+        raise ConflictError(f"Weekly booking limit exceeded: {limit / 60:g}h per band")
+    booking.band_id = band_id
+    booking.band = band
+
+
+async def owner_options(session: AsyncSession, user, booking_id: int) -> list[dict]:
+    """Owners an edited booking may move to (see `update_booking(change_owner=True)`), with each band's weekly limit
+    and its use without this booking. Staff time and bookings the viewer cannot change have none."""
+    booking = await session.scalar(select(Booking).where(Booking.id == booking_id).options(*_booking_load_options()))
+    if booking is None or booking.purpose == "staff" or not await _can_manage_booking(session, user, booking):
+        return []
+    current_group = booking.band.group_id if booking.band is not None else user.group_id
+    if await has_permission(session, user, "bookings.manage", current_group):
+        stmt = select(Band).where(Band.group_id == current_group) if current_group is not None else select(Band)
+    else:
+        stmt = select(Band).join(BandMember).where(BandMember.user_id == user.id)
+    bands = {band.id: band for band in (await session.scalars(stmt.order_by(Band.id))).unique()}
+    if booking.band is not None:
+        bands.setdefault(booking.band.id, booking.band)
+    limit = await get_weekly_booking_limit_minutes(session)
+    now = now_local()
+    options = [
+        {
+            "kind": "band",
+            "id": band.id,
+            "label": band.name,
+            "limit_minutes": limit,
+            "used_minutes": await get_band_booked_minutes_in_window(session, band.id, now, booking.id),
+        }
+        for band in bands.values()
+    ]
+    if await personal_bookings_are_enabled(session):
+        options.append({"kind": "personal", "id": None, "label": f"Личная репетиция · {display_name(booking.created_by)}", "limit_minutes": 0, "used_minutes": 0})
+    return options
 
 
 async def list_my_booking_rows(session: AsyncSession, telegram_id: int) -> list[dict]:
@@ -784,6 +880,7 @@ async def list_my_booking_rows(session: AsyncSession, telegram_id: int) -> list[
                 "status": booking.status,
                 "can_manage": await _can_manage_booking(session, user, booking),
                 **_band_info(booking),
+                **booking_people(booking),
             }
         )
     return rows
@@ -824,6 +921,7 @@ async def list_schedule(session: AsyncSession, viewer=None) -> list[dict]:
                 "status": booking.status,
                 **({"can_manage": await _can_manage_booking(session, viewer, booking)} if viewer is not None else {}),
                 **_band_info(booking),
+                **booking_people(booking),
             }
         )
     return rows

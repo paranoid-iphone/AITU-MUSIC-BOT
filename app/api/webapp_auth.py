@@ -48,6 +48,18 @@ async def webapp_identity(
     return identity
 
 
+async def fresh_webapp_identity(
+    x_telegram_init_data: str | None = Header(default=None),
+    session: AsyncSession = Depends(get_session),
+) -> WebAppIdentity:
+    """Any viewer, registered or not, whose sign-in is less than an hour old: for the newcomer's own writes
+    (registration, fixing the application, the language)."""
+    identity = await _identity(session, x_telegram_init_data, MUTATION_MAX_AGE_SECONDS)
+    if identity is None:
+        raise UnauthorizedError("Invalid or expired Telegram session")
+    return identity
+
+
 async def optional_webapp_user(
     x_telegram_init_data: str | None = Header(default=None),
     session: AsyncSession = Depends(get_session),

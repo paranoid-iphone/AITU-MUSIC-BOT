@@ -605,6 +605,16 @@ async def get_registration_notify_mode() -> str:
 
 
 async def notify_admins_about_registration(message: Message, user: dict, force: bool = False) -> bool:
+    return await send_registration_notice(message.bot, user, force)
+
+
+async def notify_admins_about_app_registration(bot, telegram_id: int) -> bool:
+    """A registration sent from the Mini App (outbox event `registration`): the same notice as from the chat."""
+    user = await api.get_user(telegram_id)
+    return await send_registration_notice(bot, user, force=True)
+
+
+async def send_registration_notice(bot, user: dict, force: bool = False) -> bool:
     telegram_id = user["telegram_id"]
     mode = await get_registration_notify_mode()
     if mode == "off":
@@ -624,7 +634,7 @@ async def notify_admins_about_registration(message: Message, user: dict, force: 
         reply_markup = registration_review_keyboard(user["telegram_id"])
     for admin_id in admin_ids:
         try:
-            sent_message = await message.bot.send_message(
+            sent_message = await bot.send_message(
                 admin_id,
                 "Новая заявка на регистрацию:\n"
                 f"{user['last_name']} {user['first_name']} | {user['study_group']}\n"

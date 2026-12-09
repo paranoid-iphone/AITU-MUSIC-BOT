@@ -50,6 +50,11 @@ def queue_notification(session: AsyncSession, telegram_id: int, text: str) -> No
     _queue(session, {"type": "notify", "telegram_id": telegram_id, "text": text})
 
 
+def queue_registration(session: AsyncSession, telegram_id: int) -> None:
+    """Someone registered in the Mini App: the bot tells the moderators as it does for a registration in the chat."""
+    _queue(session, {"type": "registration", "telegram_id": telegram_id})
+
+
 def queue_repeat_offer(session: AsyncSession, telegram_id: int, booking_id: int, text: str, button: str) -> None:
     _queue(
         session,

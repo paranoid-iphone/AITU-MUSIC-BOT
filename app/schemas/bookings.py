@@ -26,6 +26,7 @@ class WebAppBookingUpdate(BaseModel):
     end_time: time | None = None
     purpose: str | None = Field(default=None, pattern="^(concert|self|personal)$")
     song_title: str | None = Field(default=None, max_length=150)
+    band_id: int | None = None  # present (even as null) only when the booking moves to another band or becomes personal
 
 
 class BookingRead(BaseModel):
