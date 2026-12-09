@@ -96,7 +96,6 @@ main { padding: 12px; }
 .date-summary strong { display: block; margin: 2px 0; font-size: 17px; font-variant-numeric: tabular-nums; }
 .date-summary .btn { min-height: 44px; padding: 6px 9px; font-size: 12px; }
 .more-link { display: block; width: fit-content; padding: 9px 0; color: var(--link); font-weight: 620; }
-.more-card .more-link + .more-link { border-top: 1px solid var(--line); }
 .screen-heading { margin: 0 0 14px; }
 .concert-nav { display: flex; gap: 5px; flex-wrap: wrap; margin-bottom: 12px; }
 .concert-nav a { display: grid; place-items: center; min-height: 44px; padding: 0 9px; border: 1px solid var(--line); border-radius: 7px; color: var(--link); text-decoration: none; }

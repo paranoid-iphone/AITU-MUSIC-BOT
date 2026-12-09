@@ -60,6 +60,38 @@ async def get_user_by_identifier(session: AsyncSession, identifier: str) -> User
     return await get_user_by_username(session, raw)
 
 
+async def _release_username(session: AsyncSession, telegram_id: int, telegram_username: str | None) -> None:
+    """Telegram usernames are unique: whoever holds this one in our DB under another id is stale."""
+    if telegram_username:
+        await session.execute(
+            update(User)
+            .where(func.lower(User.telegram_username) == telegram_username.lower(), User.telegram_id != telegram_id)
+            .values(telegram_username=None)
+        )
+
+
+async def sync_username(session: AsyncSession, user: User, telegram_username: str | None) -> bool:
+    """Keep the @tag current when someone only opens the Mini App (the bot updates it on /start). Commits."""
+    telegram_username = telegram_username or None
+    if user.telegram_username == telegram_username:
+        return False
+    await _release_username(session, user.telegram_id, telegram_username)
+    if user.status == UserStatus.APPROVED.value:
+        outbox.queue_schedule_changed(session)  # responsible persons are shown with their username
+    user.telegram_username = telegram_username
+    await outbox.commit_and_publish(session)
+    return True
+
+
+async def admin_contact(session: AsyncSession) -> str | None:
+    """The current @tag of the person the app's "write to the admin" button opens, found by Telegram id."""
+    telegram_id = settings.support_contact_id
+    if not telegram_id:
+        return None
+    user = await get_user_by_telegram_id(session, telegram_id)
+    return user.telegram_username if user else None
+
+
 async def upsert_telegram_user(
     session: AsyncSession,
     telegram_id: int,
@@ -67,13 +99,7 @@ async def upsert_telegram_user(
     telegram_full_name: str | None,
 ) -> User:
     user = await get_user_by_telegram_id(session, telegram_id)
-    if telegram_username:
-        # Telegram usernames are unique: whoever holds this one in our DB under another id is stale.
-        await session.execute(
-            update(User)
-            .where(func.lower(User.telegram_username) == telegram_username.lower(), User.telegram_id != telegram_id)
-            .values(telegram_username=None)
-        )
+    await _release_username(session, telegram_id, telegram_username)
     from app.services.roles import ensure_initial_admin, revoke_all
 
     is_initial_admin = telegram_id in settings.initial_admin_ids

@@ -18,6 +18,7 @@ class Settings(BaseSettings):
     internal_api_token: str = "change-me"
     redis_url: str = "redis://localhost:6379/0"
     initial_admin_telegram_ids: str = ""
+    support_telegram_id: str = ""  # whom "write to the admin" opens; empty = the first of INITIAL_ADMIN_TELEGRAM_IDS
     registration_retry_hours: int = 24
     default_language: str = "ru"
     timezone: str = "Asia/Almaty"
@@ -29,9 +30,20 @@ class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
 
     @property
-    def initial_admin_ids(self) -> set[int]:
+    def initial_admin_id_list(self) -> list[int]:
         values = [item.strip() for item in self.initial_admin_telegram_ids.split(",")]
-        return {int(item) for item in values if item.isdigit()}
+        return [int(item) for item in values if item.isdigit()]
+
+    @property
+    def support_contact_id(self) -> int | None:
+        raw = self.support_telegram_id.strip()
+        if raw.isdigit():
+            return int(raw)
+        return next(iter(self.initial_admin_id_list), None)
+
+    @property
+    def initial_admin_ids(self) -> set[int]:
+        return set(self.initial_admin_id_list)
 
 
 MIN_INTERNAL_TOKEN_LENGTH = 32

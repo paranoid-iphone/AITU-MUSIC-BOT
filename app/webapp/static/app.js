@@ -5,9 +5,9 @@ const initData = (tg && tg.initData) || "";
 const REFRESH_MS = 30000;
 const LOADING_DELAY_MS = 300; // the top bar appears only when a request takes longer than this
 const TOAST_MS = 3000;
-const ROUTES = ["schedule", "mine", "bands", "admin", "me", "more", "concerts"];
-const NAV_ROUTES = ["schedule", "concerts", "bands", "me", "more"];
-const NAV_ICONS = { schedule: "▦", concerts: "✶", mine: "◷", bands: "♬", me: "◎", more: "⋯" };
+const ROUTES = ["schedule", "mine", "bands", "admin", "me", "concerts"];
+const NAV_ROUTES = ["schedule", "concerts", "bands", "me", "admin"];
+const NAV_ICONS = { schedule: "▦", concerts: "✶", mine: "◷", bands: "♬", me: "◎", admin: "⋯" };
 const TELEGRAM_LANGUAGES = { ru: "ru", en: "en", kk: "kz", kz: "kz" };
 const BOOKABLE_PURPOSES = ["self", "concert"];
 const PERSONAL = "personal";
@@ -257,8 +257,8 @@ function renderChrome(route) {
   document.body.dataset.route = route;
   document.getElementById("title").textContent = t("webapp.title", "AITU Music Club");
   const nav = document.getElementById("nav");
-  const active = route === "admin" ? "more" : route === "mine" ? "schedule" : route;
-  const routes = NAV_ROUTES.filter((name) => name !== "more" || canAdmin());
+  const active = route === "mine" ? "schedule" : route;
+  const routes = NAV_ROUTES.filter((name) => name !== "admin" || canAdmin());
   nav.hidden = Boolean(state.me && !state.me.registered);
   nav.style.gridTemplateColumns = `repeat(${routes.length}, minmax(0, 1fr))`;
   nav.setAttribute("aria-label", t("webapp.nav.label"));
@@ -2503,7 +2503,7 @@ function bandDetail(band) {
       el("div", { className: "band-stats" }, [
         stat(String(band.members.length), plural(band.members.length, "участник", "участника", "участников").split(" ")[1]),
         stat(next ? `${weekdayLabel(next.booking_date)} ${next.start_time.slice(0, 5)}` : "—", tx("следующая")),
-        stat(left > 0 ? formatMinutes(left) : "0", left > 0 ? tx("лимита из {0}", formatMinutes(band.weekly_limit_minutes)) : tx("лимит исчерпан")),
+        stat(formatMinutes(band.weekly_limit_minutes), band.week_used_minutes <= 0 ? tx("лимит на неделю") : left > 0 ? tx("на неделю · осталось {0}", formatMinutes(left)) : tx("на неделю · всё занято")),
       ]),
       el("div", { className: "band-actions" }, actions),
     ]),
@@ -3325,20 +3325,6 @@ async function renderConcerts(screen, token) {
   screen.replaceChildren(el("h2", { className: "screen-heading", text: tx("Концерты клуба") }), subnav, ...body.filter(Boolean));
 }
 
-function renderMore(screen) {
-  document.getElementById("meta").textContent = "";
-  if (!canAdmin()) {
-    screen.replaceChildren(notice(t("webapp.open_in_telegram")));
-    return;
-  }
-  const buttons = adminTabs().map((tab) => {
-    const link = el("a", { className: "more-link", href: "#/admin", text: t(`webapp.admin.tab.${tab}`) });
-    link.addEventListener("click", () => { state.adminTab = tab; });
-    return link;
-  });
-  screen.replaceChildren(el("h2", { className: "screen-heading", text: t("webapp.nav.admin") }), el("div", { className: "card more-card" }, buttons));
-}
-
 /* ---------- profile: name and study group ---------- */
 
 function profileNameCard(me) {
@@ -3515,7 +3501,7 @@ const NAV_SVG = {
   concerts: '<path d="M2.5 4h19M2.5 20.5h19"/><path d="M4 4h6.5c-.2 4.2-1.5 7.4-4 9.3 1.3 2 2 4.4 2.2 7.2H4z"/><path d="M20 4h-6.5c.2 4.2 1.5 7.4 4 9.3-1.3 2-2 4.4-2.2 7.2H20z"/>',
   bands: '<circle cx="9" cy="8" r="3.2"/><path d="M3 19.5c.6-3.3 3-5.2 6-5.2s5.4 1.9 6 5.2"/><path d="M15.5 5.2a3 3 0 0 1 0 5.6M17.5 14.6c1.8.7 3 2.4 3.5 4.9"/>',
   me: '<circle cx="12" cy="8.5" r="3.7"/><path d="M4.5 20c1-3.8 4-5.8 7.5-5.8s6.5 2 7.5 5.8"/>',
-  more: '<path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/>',
+  admin: '<path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/>',
   mine: '<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/>',
 };
 
@@ -4109,7 +4095,7 @@ function renderHelp(screen) {
     el("section", { className: "card help-ask" }, [
       el("strong", { text: tx("Не нашёл ответа?") }),
       el("p", { className: "meta", text: tx("Напишите админу клуба — ответит в Telegram.") }),
-      sheetActions(button(tx("Написать админу"), () => openTelegramUser("daniyar_o"))),
+      state.me && state.me.admin_contact ? sheetActions(button(tx("Написать админу"), () => openTelegramUser(state.me.admin_contact))) : null,
     ]),
   );
 }
@@ -4261,7 +4247,6 @@ async function render() {
     else if (route === "mine") await renderMine(screen, token);
     else if (route === "bands") await renderBands(screen, token);
     else if (route === "admin") await renderAdmin(screen, token);
-    else if (route === "more") renderMore(screen);
     else if (route === "concerts") await renderConcerts(screen, token);
     else await renderSchedule(screen, token);
   } catch (error) {
