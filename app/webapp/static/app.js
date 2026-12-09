@@ -2199,15 +2199,6 @@ const HELP_SHOTS = {book: "/webapp/static/help/book.jpg", limit: "/webapp/static
 const isFullName = (name) => /^\p{Lu}[\p{Ll}'’-]+(\s\p{Lu}[\p{Ll}'’-]+)+$/u.test(name);
 const fmtMin = (m) => (m % 60 ? (m >= 60 ? `${Math.floor(m / 60)} ч ${m % 60} мин` : `${m} мин`) : `${m / 60} ч`);
 
-// One template for both outcomes of closing time: the rehearsal got shorter or was cancelled (the bot sends the same text).
-function closeNoticeText({ when, who, why, name, outcome, from, to, band }) {
-  const toMin = (value) => timeToMinutes(value);
-  const kept = outcome.kind === "cancel" ? 0 : outcome.pieces.reduce((sum, p) => sum + toMin(p.to) - toMin(p.from), 0);
-  const lost = to - from - kept;
-  const left = outcome.kind === "cancel" ? "" : outcome.pieces.map((p) => `${p.from}–${p.to}`).join(" и ");
-  const back = band && lost > 0 ? ` ${fmtMin(lost)} вернулось в лимит коллектива.` : "";
-  return `Зал занят: ${when}\n${who}: ${why}\nРепетиция ${name}: ${outcome.kind === "cancel" ? "отменена" : outcome.kind === "split" ? `разделена, осталось ${left}` : `сокращена, теперь ${left}`}.${back}\nДругое время можно выбрать в расписании.`;
-}
 /* ---------- small helpers ---------- */
 
 function plural(n, one, few, many) {
@@ -2380,11 +2371,9 @@ async function openTakeoverForm() {
     submit.textContent = affected.length ? `Закрыть и уведомить · ${plural(affected.length, "репетиция", "репетиции", "репетиций")}` : "Закрыть время";
     if (!affected.length) { preview.hidden = true; return; }
     const row = affected[0];
-    const name = row.band_name ? `«${row.song_title}» (${row.band_name})` : `«${row.song_title}»`;
     preview.replaceChildren(
       el("div", { className: "bot-from", text: `Владельцам придёт в Telegram${affected.length > 1 ? ` · ${affected.length} сообщения, вот первое` : ""}` }),
-      el("div", { className: "bot-text", text: closeNoticeText({ when: `${shortDate(selection.date)} ${minutesToTime(selection.from)}–${minutesToTime(selection.to)}`, who: "Админ клуба", why,
-        name, outcome: row.outcome, from: timeToMinutes(row.start_time), to: timeToMinutes(row.end_time), band: Boolean(row.band_name) }) }),
+      el("div", { className: "bot-text", text: row.notice_template.replace("{reason}", () => why) }), // the server's own text
     );
   }
   reason.addEventListener("input", update);

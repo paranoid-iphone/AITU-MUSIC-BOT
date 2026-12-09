@@ -467,5 +467,15 @@
   "webapp.admin.history.action.restored": "броньды Sheets-тен қалпына келтірді",
   "webapp.nav.concerts": "Концерттер",
   "webapp.error.code.already_registered": "Сіз тіркелгенсіз.",
-  "webapp.error.code.notice_not_found": "Хабарлама жасырылған."
+  "webapp.error.code.notice_not_found": "Хабарлама жасырылған.",
+  "closure.notice": "Зал бос емес: {when}\n{who}: {why}\nРепетиция{name}: {outcome}.{back}\nБасқа уақытты кестеден таңдауға болады.",
+  "closure.by_admin": "Клуб әкімшісі",
+  "closure.by_dsvr": "ДСВР",
+  "closure.cancelled": "болдырылмады",
+  "closure.trimmed": "қысқарды, енді {left}",
+  "closure.split": "бөлінді, {left} қалды",
+  "closure.and": "және",
+  "closure.returned": "{time} ұжым лимитіне қайтты.",
+  "closure.hours": "{n} сағ",
+  "closure.minutes": "{n} мин"
 }

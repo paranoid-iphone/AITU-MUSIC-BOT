@@ -467,5 +467,15 @@
   "webapp.admin.history.action.restored": "восстановил(а) бронь из Sheets",
   "webapp.nav.concerts": "Концерты",
   "webapp.error.code.already_registered": "Вы уже зарегистрированы.",
-  "webapp.error.code.notice_not_found": "Сообщение уже скрыто."
+  "webapp.error.code.notice_not_found": "Сообщение уже скрыто.",
+  "closure.notice": "Зал занят: {when}\n{who}: {why}\nРепетиция{name}: {outcome}.{back}\nДругое время можно выбрать в расписании.",
+  "closure.by_admin": "Админ клуба",
+  "closure.by_dsvr": "ДСВР",
+  "closure.cancelled": "отменена",
+  "closure.trimmed": "сокращена, теперь {left}",
+  "closure.split": "разделена, осталось {left}",
+  "closure.and": "и",
+  "closure.returned": "{time} вернулось в лимит коллектива.",
+  "closure.hours": "{n} ч",
+  "closure.minutes": "{n} мин"
 }

@@ -795,6 +795,10 @@ async def test_dsvr_previews_and_takes_over_through_the_mini_app(client, session
 
     preview = (await client.get("/webapp/api/priority/preview", params=PRIORITY, headers=headers)).json()
     assert [row["band_name"] for row in preview["bookings"]] == ["Rockers"]
+    assert preview["bookings"][0]["outcome"] == {"kind": "trim", "pieces": [{"from": "15:00", "to": "15:30"}]}
+    template = preview["bookings"][0]["notice_template"]
+    assert template.startswith("Зал занят: ср 14.10, 15:30–16:30\nДСВР: {reason}\n")
+    assert "Репетиция «Song» (Rockers): сокращена, теперь 15:00–15:30. 30 мин вернулось в лимит коллектива." in template
     assert len(await bookings.list_schedule(session)) == 1  # a preview changes nothing
 
     published.clear()
@@ -806,7 +810,9 @@ async def test_dsvr_previews_and_takes_over_through_the_mini_app(client, session
     assert any(event["type"] == "notify" and event["telegram_id"] == leader.telegram_id for event in published)
 
     taken = (await client.get("/webapp/api/schedule")).json()["bookings"]
-    assert [(row["purpose"], row["start_time"]) for row in taken] == [("staff", "15:30:00")]
+    assert [(row["purpose"], row["start_time"], row["end_time"]) for row in taken] == [
+        ("self", "15:00:00", "15:30:00"), ("staff", "15:30:00", "16:30:00"),
+    ]
 
     admin_preview = await client.get("/webapp/api/priority/preview", params=PRIORITY, headers=tg(admin.telegram_id))
     assert admin_preview.status_code == 200

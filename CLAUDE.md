@@ -108,7 +108,7 @@ after 24 h or at the booking's start (APScheduler job `expire_move_requests`, pl
 
 Waiting list: a member can queue for the exact range of an occupied, non-staff booking, for one of their bands or as a
 personal rehearsal (`services/waitlist.py`, table `waitlist_entries`; max 5 per person).
-`bookings.delete_booking`, `update_booking` (old slot) and `create_priority_booking` (leftovers of a preempted booking)
+`bookings.delete_booking` and `update_booking` (old slot)
 call `_offer_freed` → `waitlist.notify_freed` before committing: every waiter whose range is now entirely free gets a
 `waitlist_offer` outbox event (button `waitlist:take:<id>`, `handlers_waitlist.py` → internal `/waitlist/{id}/take`; the
 Mini App has "Встать в очередь" on a booking card and a section on "Мои брони" → `/webapp/api/waitlist*`). Nothing is
@@ -137,6 +137,12 @@ rehearsals only (`webapp._own_rows`: no staff time, no band they do not play in)
 it personal (`update_booking(change_owner=True)`, `owner_options`); `bookings.manage` holders may book past a band's weekly limit
 («сверх лимита» in the history). The admin user list puts applications first, oldest first. Concerts' selection/order and the admin
 journal/hours screens of the mockup are not served yet (`/concerts/today-dress` returns no items).
+
+Closing the room (`create_priority_booking`, «Закрыть время» in the grid) never asks the owners: a rehearsal inside the closed time
+is cancelled (`preempted`), one that sticks out is shortened to what is left and one around it is split in two (`updated` + a new
+`created` piece). `/priority/preview` returns each row's `outcome` (`cancel|trim|split`, `pieces`) and `notice_template`, the
+message its booker and band members get through `notices.tell` (`closure_notice_text`, keys `closure.*`), with `{reason}` for the
+client to fill in.
 
 ### Moderation side effects, registration notices, journals
 

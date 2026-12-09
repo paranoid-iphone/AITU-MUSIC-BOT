@@ -467,5 +467,15 @@
   "webapp.admin.history.action.restored": "restored a booking from Sheets",
   "webapp.nav.concerts": "Concerts",
   "webapp.error.code.already_registered": "You are already registered.",
-  "webapp.error.code.notice_not_found": "The message is already hidden."
+  "webapp.error.code.notice_not_found": "The message is already hidden.",
+  "closure.notice": "Room taken: {when}\n{who}: {why}\nRehearsal{name}: {outcome}.{back}\nYou can pick another time in the schedule.",
+  "closure.by_admin": "Club admin",
+  "closure.by_dsvr": "Student affairs (ДСВР)",
+  "closure.cancelled": "cancelled",
+  "closure.trimmed": "shortened, now {left}",
+  "closure.split": "split, {left} remains",
+  "closure.and": "and",
+  "closure.returned": "{time} returned to the band's limit.",
+  "closure.hours": "{n} h",
+  "closure.minutes": "{n} min"
 }

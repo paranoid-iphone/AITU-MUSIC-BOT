@@ -5,7 +5,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from app.core.timezone import now_local
-from app.db.models import AvailableDay, Band, BandMember, Booking, BookingStatus, ClubSetting
+from app.db.models import AvailableDay, Band, BandMember, Booking, BookingStatus, ClubSetting, UserStatus
 from app.services.outbox import commit_and_publish
 from app.services.permissions import can_manage_schedule, has_permission, holds_admin_role, require_permission
 from app.services.schedule_history import display_name, person_name, record_change, snapshot
@@ -566,16 +566,89 @@ def _preempted_row(booking: Booking) -> dict:
     }
 
 
+def _remaining_pieces(booking: Booking, start_time: time, end_time: time) -> list[tuple[time, time]]:
+    """What is left of `booking` once [start_time, end_time) is closed: nothing, one shorter piece or two."""
+    return [
+        (left, right)
+        for left, right in ((booking.start_time, min(booking.end_time, start_time)), (max(booking.start_time, end_time), booking.end_time))
+        if left < right
+    ]
+
+
+def _outcome(pieces: list[tuple[time, time]]) -> dict:
+    kind = "cancel" if not pieces else "split" if len(pieces) > 1 else "trim"
+    return {"kind": kind, "pieces": [{"from": left.strftime("%H:%M"), "to": right.strftime("%H:%M")} for left, right in pieces]}
+
+
+def format_minutes(language: str, minutes: int) -> str:
+    """«1 ч 30 мин» in the person's language."""
+    from app.bot.i18n import t
+
+    hours, rest = divmod(minutes, 60)
+    parts = []
+    if hours:
+        parts.append(t(language, "closure.hours").format(n=hours))
+    if rest or not hours:
+        parts.append(t(language, "closure.minutes").format(n=rest))
+    return " ".join(parts)
+
+
+def closure_notice_text(
+    language: str, booking: Booking, start_time: time, end_time: time, title: str, by_admin: bool, pieces: list[tuple[time, time]]
+) -> str:
+    """One message for every outcome of closing the room over a rehearsal; the Mini App previews the same text."""
+    from app.bot.i18n import t
+
+    when = (
+        f"{t(language, f'webapp.weekday.{booking.booking_date.weekday()}').lower()} {booking.booking_date:%d.%m}, "
+        f"{start_time:%H:%M}–{end_time:%H:%M}"
+    )
+    song = f"«{booking.song_title}»" if booking.song_title else ""
+    name = f"{song} ({booking.band.name})" if song and booking.band is not None else song or (f"«{booking.band.name}»" if booking.band else "")
+    left = f" {t(language, 'closure.and')} ".join(f"{a:%H:%M}–{b:%H:%M}" for a, b in pieces)
+    outcome = t(language, "closure.cancelled" if not pieces else "closure.split" if len(pieces) > 1 else "closure.trimmed").format(left=left)
+    lost = _duration_minutes(booking.start_time, booking.end_time) - sum(_duration_minutes(a, b) for a, b in pieces)
+    back = " " + t(language, "closure.returned").format(time=format_minutes(language, lost)) if booking.band_id is not None and lost > 0 else ""
+    return t(language, "closure.notice").format(
+        when=when,
+        who=t(language, "closure.by_admin" if by_admin else "closure.by_dsvr"),
+        why=title,
+        name=f" {name}" if name else "",
+        outcome=outcome,
+        back=back,
+    )
+
+
 async def preview_priority_booking(
     session: AsyncSession, telegram_id: int, booking_date: date, start_time: time, end_time: time
 ) -> list[dict]:
-    """Bookings that would be cancelled if the caller takes this time; nothing is changed."""
+    """Bookings the closure would touch, each with its `outcome` (cancel / trim / split); nothing is changed."""
     user = await get_user_by_telegram_id(session, telegram_id)
     if user is None:
         raise NotFoundError("User not found")
     await _require_priority_rights(session, user)
     await _validate_priority_slot(session, booking_date, start_time, end_time)
-    return [_preempted_row(item) for item in await _overlapping_confirmed(session, booking_date, start_time, end_time)]
+    by_admin = await holds_admin_role(session, user)
+    rows = []
+    for item in await _overlapping_confirmed(session, booking_date, start_time, end_time):
+        pieces = _remaining_pieces(item, start_time, end_time)
+        # The message its people will get, in the caller's language; the client puts the typed reason in place of {reason}.
+        template = closure_notice_text(user.language, item, start_time, end_time, "{reason}", by_admin, pieces)
+        rows.append({**_preempted_row(item), "outcome": _outcome(pieces), "notice_template": template})
+    return rows
+
+
+def _closure_recipients(booking: Booking, actor) -> list:
+    """Whoever booked it and, for a band, its members: the rehearsal is theirs. The actor is not told."""
+    people = {booking.created_by_id: booking.created_by}
+    if booking.band is not None:
+        for member in booking.band.members:
+            people.setdefault(member.user_id, member.user)
+    return [
+        person
+        for person in people.values()
+        if person is not None and person.id != actor.id and person.status == UserStatus.APPROVED.value
+    ]
 
 
 async def create_priority_booking(
@@ -586,7 +659,11 @@ async def create_priority_booking(
     end_time: time,
     title: str,
 ) -> dict:
-    """DSVR or an admin takes the room: overlapping bookings are cancelled (and their people notified), then the slot is theirs."""
+    """DSVR or an admin closes the room. What the closure covers is taken from the rehearsals under it: a rehearsal
+    inside it is cancelled, one that sticks out is shortened to what is left, one around it is split in two. Their
+    people get one notice each (`closure_notice_text`); nobody is asked."""
+    from app.db.models import ReminderSend
+    from app.services import notices
     from app.services.audit import log_action
 
     user = await get_user_by_telegram_id(session, telegram_id)
@@ -597,14 +674,42 @@ async def create_priority_booking(
     await _lock_bookings(session)
     await _validate_priority_slot(session, booking_date, start_time, end_time)
     affected = await _overlapping_confirmed(session, booking_date, start_time, end_time)
-    cancelled_rows = [_preempted_row(item) for item in affected]
+    cancelled_rows = []
     reason = f"Вытеснено {'админом' if by_admin else 'ДСВР'}: {title}"[:255]
     for item in affected:
+        pieces = _remaining_pieces(item, start_time, end_time)
+        cancelled_rows.append({**_preempted_row(item), "outcome": _outcome(pieces)})
+        texts = [(person, closure_notice_text(person.language, item, start_time, end_time, title, by_admin, pieces))
+                 for person in _closure_recipients(item, user)]
         before = snapshot(item)
-        item.status = BookingStatus.CANCELLED.value
-        item.cancelled_by_id = user.id
-        item.cancel_reason = reason
-        await record_change(session, item, "preempted", user, before=before, reason=reason)
+        if not pieces:
+            item.status = BookingStatus.CANCELLED.value
+            item.cancelled_by_id = user.id
+            item.cancel_reason = reason
+            await record_change(session, item, "preempted", user, before=before, reason=reason, notify=False)
+        else:
+            moved_start = pieces[0][0] != item.start_time
+            item.start_time, item.end_time = pieces[0]
+            if moved_start:  # the reminders were about the old start
+                item.reminded_evening_at = item.reminded_soon_at = None
+                await session.execute(delete(ReminderSend).where(ReminderSend.booking_id == item.id))
+            await record_change(session, item, "updated", user, before=before, reason=reason, notify=False)
+            for left, right in pieces[1:]:
+                rest = Booking(
+                    band_id=item.band_id,
+                    created_by_id=item.created_by_id,
+                    booking_date=item.booking_date,
+                    start_time=left,
+                    end_time=right,
+                    purpose=item.purpose,
+                    song_title=item.song_title,
+                    source=item.source,
+                )
+                session.add(rest)
+                await session.flush()
+                await record_change(session, rest, "created", user, reason=reason, notify=False)
+        for person, text in texts:
+            notices.tell(session, person, text)
     booking = Booking(
         band_id=None,
         created_by_id=user.id,
@@ -618,23 +723,24 @@ async def create_priority_booking(
     session.add(booking)
     await session.flush()
     window = f"{booking_date.isoformat()} {start_time.strftime('%H:%M')}-{end_time.strftime('%H:%M')}"
+    changed = sum(1 for row in cancelled_rows if row["outcome"]["kind"] != "cancel")
     await log_action(
         session,
         user.id,
         "booking.staff_create" if by_admin else "booking.priority_create",
         "booking",
         booking.id,
-        f"{'Админ' if by_admin else 'ДСВР'} занял кабинет: {window}, {title}; отменено броней: {len(affected)}",
+        f"{'Админ' if by_admin else 'ДСВР'} занял кабинет: {window}, {title}; "
+        f"отменено броней: {len(cancelled_rows) - changed}, сокращено: {changed}",
     )
     await record_change(
         session,
         booking,
         "created",
         user,
-        reason=f"{'Админ занял время' if by_admin else 'Приоритет ДСВР'}, отменено броней: {len(affected)}",
+        reason=f"{'Админ занял время' if by_admin else 'Приоритет ДСВР'}, отменено броней: {len(cancelled_rows) - changed}"
+        + (f", сокращено: {changed}" if changed else ""),
     )
-    # A preempted booking can be longer than the DSVR slot; whatever is left of it is free again.
-    await _offer_freed(session, [(item.booking_date, item.start_time, item.end_time) for item in affected])
     await commit_and_publish(session)
     await session.refresh(booking)
     return {"booking": booking, "cancelled": cancelled_rows}
