@@ -609,7 +609,7 @@ def test_admin_menus_open_the_mini_app():
     assert ADMIN_REQUESTS_URL in group_admin_urls and ADMIN_ROLES_URL not in group_admin_urls
     assert ADMIN_HISTORY_URL in group_admin_urls and SCHEDULE_URL not in group_admin_urls
     dsvr_urls = _web_app_urls(keyboards.staff_inline_keyboard(DSVR_PERMISSIONS, False, ADMIN_BASE))
-    assert f"{SCHEDULE_URL}?mode=takeover" in dsvr_urls and ADMIN_HISTORY_URL in dsvr_urls  # take the room on the grid, read the history
+    assert SCHEDULE_URL in dsvr_urls and ADMIN_HISTORY_URL in dsvr_urls  # take the room from the booking form, read the history
     assert [url for url in dsvr_urls if "screen=admin" in url and "tab=history" not in url] == []
 
 
