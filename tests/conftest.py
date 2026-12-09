@@ -173,11 +173,11 @@ def planning_on(session, monkeypatch):  # depends on `session` so it is applied 
 @pytest.fixture
 def freeze_now(monkeypatch):
     """Pin the club clock: freeze_now(datetime(2026, 10, 18, 12, 0))."""
-    from app.api.routes import webapp
+    from app.api.routes import webapp, webapp_admin
     from app.services import admin, bands, concerts, events, hours, move_requests, planning, reminders, repeat_offers, users, waitlist
 
     def _freeze(moment):
-        for module in (booking_service, admin, planning, bands, concerts, events, hours, webapp, reminders, repeat_offers, move_requests, users, waitlist):
+        for module in (booking_service, admin, planning, bands, concerts, events, hours, webapp, webapp_admin, reminders, repeat_offers, move_requests, users, waitlist):
             monkeypatch.setattr(module, "now_local", lambda moment=moment: moment)
 
     return _freeze
