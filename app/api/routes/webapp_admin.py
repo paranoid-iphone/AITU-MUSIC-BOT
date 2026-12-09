@@ -251,6 +251,21 @@ async def set_window(
     return {"start_time": window["start_time"], "end_time": window["end_time"]}
 
 
+@router.put("/settings/date-hours/{day}")
+async def set_date_hours(
+    day: date, payload: WebAppWindowUpdate, admin: User = Depends(settings_writer),
+    session: AsyncSession = Depends(get_session),
+) -> dict:
+    return await admin_service.update_date_hours(session, admin.telegram_id, day, (payload.start_time, payload.end_time))
+
+
+@router.delete("/settings/date-hours/{day}")
+async def restore_date_hours(
+    day: date, admin: User = Depends(settings_writer), session: AsyncSession = Depends(get_session),
+) -> dict:
+    return await admin_service.update_date_hours(session, admin.telegram_id, day, None)
+
+
 @router.put("/settings/limits")
 async def set_limits(
     payload: WebAppLimitsUpdate, admin: User = Depends(settings_writer), session: AsyncSession = Depends(get_session)

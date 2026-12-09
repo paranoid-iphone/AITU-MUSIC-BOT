@@ -235,3 +235,19 @@ async def test_overview_reports_counts_and_deadline(session, make_user, make_ban
     assert overview["week_start"] == "2026-10-19" and overview["is_open"] is True
     assert overview["deadline"] == "2026-10-18T18:00:00"
     assert overview["requests"]["pending"] == 1
+
+
+async def test_allocation_respects_hours_shortened_after_request(session, make_user, make_band):
+    from app.services.admin import update_date_hours
+
+    manager = await make_user(role="admin")
+    leader, band = await _band(make_user, make_band, "music", "Musicians")
+    await _submit(session, leader, band, 1, w(WED, 18, 20), w(3, 18, 20))
+    await update_date_hours(session, manager.telegram_id, NEXT_WED, (time(8), time(18)))
+
+    with pytest.raises(ConflictError, match="outside room hours"):
+        await _submit(session, leader, band, 1, w(WED, 18, 20))
+    summary = await planning.run_weekly_allocation(session, manager.telegram_id)
+    [assignment] = summary["assigned"]
+    assert assignment["priority"] == 2
+    assert assignment["date"] == "2026-10-22"

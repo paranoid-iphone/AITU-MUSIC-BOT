@@ -25,6 +25,9 @@ class ConflictError(AppError):
 # read it); the API adds the code, and the Mini App shows its own translation of it. A message that is not listed
 # here simply reaches the client without a code.
 _FIXED_MESSAGES = (
+    ("date_hours_horizon", "Choose a date shown in the seven-day schedule"),
+    ("date_hours_bounds", "Date hours must stay within the default room hours"),
+    ("date_hours_conflict", "A confirmed booking is outside the requested hours. Move or cancel it and try again."),
     # booking rules
     ("slot_unavailable", "Slot is not available"),
     ("outside_hours", "Booking is outside room working hours"),

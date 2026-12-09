@@ -76,6 +76,13 @@ delete), roles, settings and the schedule history are managed in the Mini App's 
 (*Заявки / Пользователи / Роли / Настройки / История*, each shown to whoever holds the matching permission); the bot's
 admin menu only opens it. A user who is given or loses a role gets a bot message.
 
+Admins with `settings.manage` can shorten room hours for one date under **Админ → Настройки → Часы на конкретную дату**.
+Select a date in the club's seven-day schedule and use half-hour boundaries within the regular hours. To remove the
+override, select the same date, check **Восстановить обычные часы** and save. If a confirmed booking would fall outside
+the new hours, move or cancel it before retrying. Weekly closures still apply. If regular hours change later, only the
+overlap with a saved override is usable. The Telegram schedule image and weekly-planning time picker show regular hours.
+Weekly request submission checks date hours, and allocation applies the latest hours to previously submitted requests.
+
 **How admins hear about a new registration request** is a setting of the main admin (*Админ → Настройки → Уведомления о
 заявках*): buttons «Одобрить / Отклонить» in the bot chat (default), a single button that opens *Админ → Заявки*, or no
 message at all (the *Заявки* tab and its counter are always there).
@@ -106,7 +113,10 @@ One-way (bot → sheet) so the schedule survives a server outage:
 
 - sheet **Сетка** – this week and the next as a timetable, one row per half hour of the room hours, coloured by the kind of
   booking. Its formulas read **Расписание** and work out the week from today's date, so it stays current with the bot down.
-  It is protected from editing, and edits made in the other sheets do not reach the bot yet. Its second row reads
+  Shortened hours appear as «Закрыто» for the affected date and cells after the next sync. The spreadsheet's timezone
+  should match the club's. Date-hour settings live in the database and are recovered from a database backup. The booking
+  restore tool skips missing bookings outside a saved date override.
+  The grid is protected from editing, and edits made in the other sheets do not reach the bot yet. Its second row reads
   «Обновлено ботом: ДД.ММ ЧЧ:ММ» (club time), refreshed every 5 minutes: a time that stands still means the bot is down;
 - sheet **Расписание** – bookings from the start of this week up to 30 days ahead, rewritten after each change; it carries
   the booking, band and author ids so the bookings can be restored;
@@ -281,8 +291,9 @@ pytest
 ## Known limitations
 
 - The Sheets sync is one-way; Telegram messages are best-effort (a blocked bot is skipped).
-- Concerts (creating them, band applications, personal event history) and weekly planning are still managed in the bot, not
-  in the Mini App.
+- **Ещё → Концерты клуба** shows upcoming concerts, submitted applications for the bands you lead, and your performance
+  history. History labels distinguish a past concert roster from a
+  personal entry. Creation, submission and editing are available in the bot, along with weekly planning.
 - Without Google Sheets, the Excel export of a concert is `GET /events/{id}/export.xlsx?telegram_id=<admin>` with the internal
   token. It is not reachable through the ngrok tunnel, so call it from the host (`localhost:8001`).
 - Profile editing and registration are bot flows; the Mini App only shows the profile.

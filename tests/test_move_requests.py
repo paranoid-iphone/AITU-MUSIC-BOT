@@ -355,3 +355,16 @@ async def test_internal_answer_routes_for_the_bot(client, session, world):
     second = await _ask(session, world, start=time(18), end=time(19))
     declined = await client.post(f"/move-requests/{second.id}/decline", json={"telegram_id": world.leader.telegram_id}, headers=AUTH)
     assert declined.json()["status"] == "declined"
+
+
+async def test_accept_rechecks_date_hours(session, world, make_user):
+    from app.services.admin import update_date_hours
+
+    request = await _ask(session, world)
+    manager = await make_user(role="admin")
+    await update_date_hours(session, manager.telegram_id, DAY, (time(8), time(17)))
+
+    with pytest.raises(ConflictError, match="outside room working hours"):
+        await move_requests.accept(session, world.leader.telegram_id, request.id)
+    assert request.status == "pending"
+    assert world.booking.start_time == time(15)

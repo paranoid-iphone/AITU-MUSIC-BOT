@@ -160,7 +160,12 @@ async def plan_restore(session: AsyncSession, rows: list[SheetRow], now: datetim
     user_ids = set((await session.execute(select(User.id))).scalars())
 
     occupied: dict[date, list[tuple[time, time, str]]] = {}
+    default = await booking_service.get_booking_window_minutes(session)
+    overrides = {}
     if rows:
+        overrides = await booking_service.list_date_hours(
+            session, min(row.booking_date for row in rows), max(row.booking_date for row in rows)
+        )
         confirmed = await session.execute(
             select(Booking).where(
                 Booking.status == BookingStatus.CONFIRMED.value,
@@ -180,6 +185,12 @@ async def plan_restore(session: AsyncSession, rows: list[SheetRow], now: datetim
             continue
         if datetime.combine(row.booking_date, row.end) <= now:
             results.append(RowResult(row, SKIP, "бронь уже прошла"))
+            continue
+        override = overrides.get(row.booking_date)
+        if override is not None and not booking_service.within_room_hours(
+            row.start, row.end, booking_service.effective_booking_window(default, override)
+        ):
+            results.append(RowResult(row, SKIP, "вне часов работы кабинета на эту дату"))
             continue
         band = None
         if row.band_id is not None:

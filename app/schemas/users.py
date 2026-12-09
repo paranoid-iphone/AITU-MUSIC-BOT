@@ -1,6 +1,6 @@
 from datetime import datetime
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field, StrictBool
 
 
 class UserTelegramUpsert(BaseModel):
@@ -17,6 +17,13 @@ class UserSettingsUpdate(BaseModel):
     notifications_enabled: bool | None = None
     rehearsal_reminders_enabled: bool | None = None
     group_id: int | None = None
+
+
+class WebAppNotificationSettings(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    notifications_enabled: StrictBool
+    rehearsal_reminders_enabled: StrictBool
 
 
 class UserRead(BaseModel):

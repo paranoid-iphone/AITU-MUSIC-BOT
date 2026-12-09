@@ -20,9 +20,11 @@ from app.db.models import (
 from app.services import allocator
 from app.services.bookings import (
     _lock_bookings,
+    effective_booking_window,
     get_booking_window_minutes,
     get_daily_booking_limit_minutes,
     get_weekly_booking_limit_minutes,
+    list_date_hours,
 )
 from app.services.errors import ConflictError, ForbiddenError, NotFoundError
 from app.services.outbox import commit_and_publish, queue_notification, queue_schedule_changed
@@ -124,7 +126,8 @@ async def submit_request(
     if not 1 <= len(windows) <= MAX_WINDOWS:
         raise ConflictError(f"Provide from 1 to {MAX_WINDOWS} time windows")
 
-    room_start, room_end = await get_booking_window_minutes(session)
+    default = await get_booking_window_minutes(session)
+    overrides = await list_date_hours(session, week, week + timedelta(days=6))
     enabled_days = {
         item.day_of_week
         for item in (await session.execute(select(AvailableDay).where(AvailableDay.is_enabled.is_(True)))).scalars()
@@ -138,6 +141,7 @@ async def submit_request(
             raise ConflictError(f"{WEEKDAYS[day]}: room is not available on this weekday")
         if _minutes(start) % 30 or _minutes(end) % 30 or _minutes(start) >= _minutes(end):
             raise ConflictError(f"Priority {index}: use 30-minute steps and start before end")
+        room_start, room_end = effective_booking_window(default, overrides.get(week + timedelta(days=day)))
         if _minutes(start) < room_start or _minutes(end) > room_end:
             raise ConflictError(f"Priority {index}: outside room hours")
         if _minutes(end) - _minutes(start) < duration_minutes:
@@ -296,6 +300,13 @@ async def run_weekly_allocation(
         for item in (await session.execute(select(AvailableDay).where(AvailableDay.is_enabled.is_(False)))).scalars()
     }
     busy: dict[int, list[tuple[int, int]]] = {day: [] for day in range(7)}
+    for day, override in (await list_date_hours(session, week, week + timedelta(days=6))).items():
+        weekday = day.weekday()
+        start, end = effective_booking_window((room_start, room_end), override)
+        if start >= end:
+            closed_days.add(weekday)
+        else:
+            busy[weekday].extend([(room_start, start), (end, room_end)])
     band_day_minutes: dict[tuple[int, int], int] = {}
     existing = await session.execute(
         select(Booking).where(

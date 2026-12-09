@@ -16,7 +16,7 @@ from app.bot.i18n import load_locale
 from app.core import bot_identity
 from app.core.config import settings
 from app.core.timezone import now_local
-from app.db.models import Band, Group, User
+from app.db.models import Band, EventStatus, Group, User
 from app.db.session import get_session
 from app.schemas.bands import (
     WebAppBandCreate,
@@ -33,11 +33,14 @@ from app.schemas.bookings import (
     WebAppPriorityCreate,
 )
 from app.schemas.move_requests import MoveRequestRead, WebAppMoveRequestCreate
+from app.schemas.users import WebAppNotificationSettings
 from app.schemas.waitlist import WebAppWaitlistJoin
 from app.services import bands as band_service
 from app.services import bookings as booking_service
+from app.services import events as event_service
 from app.services import move_requests as move_request_service
 from app.services import waitlist as waitlist_service
+from app.services import users as user_service
 from app.services.errors import NotFoundError
 from app.services import roles as role_service
 from app.services.permissions import can_manage_band, holds_admin_role, permission_summary
@@ -45,7 +48,6 @@ from app.services.schedule_history import person_name
 
 router = APIRouter(prefix="/webapp/api", tags=["webapp"])
 
-SCHEDULE_DAYS = 7
 SLOT_MINUTES = 30
 LOCALE_NAMESPACE = "webapp."
 LANGUAGES = ("ru", "en", "kz")
@@ -57,6 +59,37 @@ def _telegram_language(code: str | None) -> str:
     prefix = (code or "").lower()[:2]
     language = TELEGRAM_LANGUAGE_ALIASES.get(prefix, prefix)
     return language if language in LANGUAGES else settings.default_language
+
+
+@router.get("/concerts")
+async def concerts(user: User = Depends(current_webapp_user), session: AsyncSession = Depends(get_session)) -> dict:
+    today = now_local().date()
+    today_iso = today.isoformat()
+    upcoming = [
+        {
+            "title": event.title,
+            "date": event.event_date.isoformat(),
+            "location": event.location,
+            "deadline": event.submission_deadline.isoformat() if event.submission_deadline else None,
+            "accepts_applications": event.status == EventStatus.OPEN.value
+            and (event.submission_deadline is None or today <= event.submission_deadline),
+        }
+        for event in reversed(await event_service.list_events(session))
+        if event.event_date >= today
+    ]
+    application_fields = ("event_title", "event_date", "band_name", "song_title")
+    applications = [
+        {key: row[key] for key in application_fields}
+        for row in await event_service.list_my_applications(session, user.telegram_id)
+        if row["event_date"] >= today_iso
+    ]
+    history_fields = (*application_fields, "event_location", "instrument_role")
+    history = [
+        {**{key: row[key] for key in history_fields}, "source": "personal" if row["source"] == "personal" else "application"}
+        for row in await event_service.list_user_event_history(session, user.telegram_id)
+        if row["event_date"] < today_iso or row["source"] == "personal"
+    ]
+    return {"upcoming": upcoming, "applications": applications, "history": history}
 
 
 @router.get("/schedule")
@@ -89,8 +122,14 @@ async def schedule(
         }
         for item in rows
     ]
-    days = [now.date() + timedelta(days=offset) for offset in range(SCHEDULE_DAYS)]
+    days = [now.date() + timedelta(days=offset) for offset in range(booking_service.SCHEDULE_DAYS)]
+    overrides = await booking_service.list_date_hours(session, days[0], days[-1])
+    date_hours = {}
+    for day, override in overrides.items():
+        start, end = booking_service.effective_booking_window((window_start, window_end), override)
+        date_hours[day.isoformat()] = {"start_minutes": start, "end_minutes": end}
     return {
+        "date_hours": date_hours,
         "now": now.isoformat(timespec="minutes"),
         "today": now.date().isoformat(),
         "days": [{"date": day.isoformat(), "weekday": day.weekday()} for day in days],
@@ -482,7 +521,22 @@ async def me(
             for item in await role_service.user_assignments(session, user)
         ],
         "permissions": await permission_summary(session, user),
+        "notifications_enabled": user.notifications_enabled,
+        "rehearsal_reminders_enabled": user.rehearsal_reminders_enabled,
         "bot_username": await bot_identity.bot_username(),  # for band invite links
+    }
+
+
+@router.put("/me/notifications", response_model=WebAppNotificationSettings)
+async def set_notifications(
+    payload: WebAppNotificationSettings,
+    user: User = Depends(fresh_webapp_user),
+    session: AsyncSession = Depends(get_session),
+) -> dict:
+    updated = await user_service.update_profile(session, user.telegram_id, **payload.model_dump())
+    return {
+        "notifications_enabled": updated.notifications_enabled,
+        "rehearsal_reminders_enabled": updated.rehearsal_reminders_enabled,
     }
 
 

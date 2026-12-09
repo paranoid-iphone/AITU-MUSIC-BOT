@@ -23,7 +23,7 @@ import hashlib
 import json
 import logging
 from collections.abc import Sequence
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from typing import Protocol
 from zoneinfo import ZoneInfo
 
@@ -40,7 +40,9 @@ from app.services.bookings import (
     _band_info,
     _booking_load_options,
     booking_owner_label,
+    effective_booking_window,
     get_booking_window_minutes,
+    list_date_hours,
 )
 from app.services.schedule_history import ACTION_TITLES, describe_slot, person_name
 from app.services.weeks import week_start_of
@@ -277,12 +279,19 @@ def history_layout_requests(sheet_id: int, existing_rules: int = 0) -> list[dict
     return [*_table_layout_requests(sheet_id, existing_rules, HISTORY_COLUMN_WIDTHS, len(HISTORY_HEADER)), *rules]
 
 
-def build_grid_rows(window_start: int, window_end: int) -> list[list[str]]:
+def build_grid_rows(
+    window_start: int, window_end: int, date_hours: dict[date, tuple[int, int]] | None = None
+) -> list[list[str]]:
     """The "Сетка" sheet as cells to enter: two weeks, one under the other, with a row per half hour of the room hours."""
-    slots = [f"'{minute // 60:02d}:{minute % 60:02d}" for minute in range(window_start, window_end - SLOT_MINUTES + 1, SLOT_MINUTES)]
+    slots = range(window_start, window_end - SLOT_MINUTES + 1, SLOT_MINUTES)
+    epoch = date(1899, 12, 30)  # Sheets stores calendar dates as day numbers.
+    overrides = {
+        (day - epoch).days: effective_booking_window((window_start, window_end), hours)
+        for day, hours in (date_hours or {}).items()
+    }
     # Every row is full width: an empty cell in the update clears what an older layout left there, a missing one would not.
     blank = [""] * (1 + GRID_DAYS)
-    rows: list[list[str]] = [["", GRID_WARNING, *[""] * (GRID_DAYS - 1)], list(blank)]
+    rows: list[list[str]] = [["Закрыто" if overrides else "", GRID_WARNING, *[""] * (GRID_DAYS - 1)], list(blank)]
     first_monday = ""
     for week in range(GRID_WEEKS):
         header_row = len(rows) + 1
@@ -290,9 +299,13 @@ def build_grid_rows(window_start: int, window_end: int) -> list[list[str]]:
         monday = "=TODAY()-WEEKDAY(TODAY()-1)+1" if week == 0 else f"={first_monday}+{7 * week}"
         first_monday = first_monday or f"B{header_row}"
         rows.append([GRID_TIME_HEADER, monday, *[f"={_grid_column(day)}{header_row}+1" for day in range(GRID_DAYS - 1)]])
-        for slot in slots:
+        for minute in slots:
             row = len(rows) + 1
-            rows.append([slot, *[_grid_cell_formula(_grid_column(day), header_row, row) for day in range(GRID_DAYS)]])
+            closed_dates = [serial for serial, (start, end) in overrides.items() if minute < start or minute + SLOT_MINUTES > end]
+            rows.append([
+                f"'{minute // 60:02d}:{minute % 60:02d}",
+                *[_grid_cell_formula(_grid_column(day), header_row, row, closed_dates) for day in range(GRID_DAYS)],
+            ])
         if week < GRID_WEEKS - 1:
             rows.append(list(blank))
     return rows
@@ -302,7 +315,7 @@ def _grid_column(day: int) -> str:
     return chr(ord("B") + day)
 
 
-def _grid_cell_formula(column: str, header_row: int, row: int) -> str:
+def _grid_cell_formula(column: str, header_row: int, row: int, closed_dates: list[int]) -> str:
     """The name of the booking covering this day and half hour, or nothing.
 
     Every function here takes a single argument, because the argument separator depends on the spreadsheet locale.
@@ -314,13 +327,18 @@ def _grid_cell_formula(column: str, header_row: int, row: int) -> str:
         return f"'{SCHEDULE_SHEET}'!${letter}$2:${letter}${GRID_SOURCE_LAST_ROW}"
 
     owner = chr(ord("A") + SCHEDULE_HEADER.index("Номер"))
-    return (
+    formula = (
         f"""=IFERROR(INDIRECT("'{SCHEDULE_SHEET}'!{owner}"&SUMPRODUCT("""
         f"""(IFERROR({source("Дата")}+0)={column}${header_row})"""
         f"""*({source("Начало")}<=$A{row})"""
         f"""*({source("Конец")}>$A{row})"""
         f"""*ROW({source("Дата")}))))"""
     )
+    if closed_dates:
+        # Lookup the label in A1 only when this column's rolling header matches an unavailable date.
+        matches = "+".join(f"({column}${header_row}={serial})" for serial in closed_dates)
+        formula += f'&IFERROR(INDIRECT("A"&(1/({matches}))))'
+    return formula
 
 
 def _slot_rule(sheet_id: int, first_row: int, slots: int, kind: str, value: str, background: dict) -> dict:
@@ -612,8 +630,11 @@ async def sync_once(session: AsyncSession, backend: SheetsBackend) -> dict:
         summary["events_rewritten"] = True
 
     # After the data, so a sheet that refuses the grid costs nothing but the grid. Bookings reach it through its formulas,
-    # so it is written once per process and when the room hours change.
-    grid_rows = build_grid_rows(*await get_booking_window_minutes(session))
+    # so it is written once per process and when the displayed hours change.
+    today = now_local().date()
+    monday = today - timedelta(days=today.weekday())
+    date_hours = await list_date_hours(session, monday, monday + timedelta(days=GRID_WEEKS * GRID_DAYS - 1))
+    grid_rows = build_grid_rows(*await get_booking_window_minutes(session), date_hours)
     grid_digest = _digest(grid_rows)
     if grid_digest != _state.grid_digest:
         await asyncio.to_thread(backend.replace_grid, grid_rows)

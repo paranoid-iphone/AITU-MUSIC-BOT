@@ -1,11 +1,13 @@
-from datetime import time
+from datetime import date, time, timedelta
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.db.models import AvailableDay, ClubSetting
+from app.core.timezone import now_local
+from app.db.models import AvailableDay, Booking, BookingStatus, ClubSetting
+from app.services import bookings
 from app.services.errors import ConflictError, NotFoundError
-from app.services.outbox import queue_schedule_changed
+from app.services.outbox import commit_and_publish, queue_schedule_changed
 from app.services.permissions import require_permission
 from app.services.users import get_user_by_telegram_id
 
@@ -228,6 +230,7 @@ async def update_booking_window(session: AsyncSession, telegram_id: int, start_t
         raise ConflictError("Start time must be earlier than end time")
     if start % 30 or end % 30:
         raise ConflictError("Room hours must start and end on the half hour")
+    await bookings._lock_bookings(session)
     for key, value in {
         "booking_window_start_minutes": start,
         "booking_window_end_minutes": end,
@@ -254,6 +257,59 @@ async def update_booking_window(session: AsyncSession, telegram_id: int, start_t
         "start_time": _minutes_to_hhmm(start),
         "end_time": _minutes_to_hhmm(end),
     }
+
+
+async def update_date_hours(
+    session: AsyncSession, telegram_id: int, day: date, hours: tuple[time, time] | None
+) -> dict:
+    from app.services.audit import log_action
+
+    user = await get_user_by_telegram_id(session, telegram_id)
+    if user is None:
+        raise NotFoundError("User not found")
+    await require_permission(session, user, "settings.manage")
+    await bookings._lock_bookings(session)
+    today = now_local().date()
+    if not today <= day < today + timedelta(days=bookings.SCHEDULE_DAYS):
+        raise ConflictError("Choose a date shown in the seven-day schedule")
+
+    key = f"{bookings.DATE_HOURS_PREFIX}{day}"
+    setting = await session.get(ClubSetting, key)
+    if hours is None:
+        if setting is None:
+            return {"date": day, "overridden": False}
+        await session.delete(setting)
+        description = "Восстановил обычные часы кабинета"
+    else:
+        start_time, end_time = hours
+        start, end = map(_time_to_minutes, hours)
+        if any(value.tzinfo is not None or value.second or value.microsecond or value.minute % 30 for value in hours):
+            raise ConflictError("Room hours must start and end on the half hour")
+        if start >= end:
+            raise ConflictError("Start time must be earlier than end time")
+        default_start, default_end = await bookings.get_booking_window_minutes(session)
+        if start < default_start or end > default_end:
+            raise ConflictError("Date hours must stay within the default room hours")
+        conflict = await session.scalar(
+            select(Booking.id).where(
+                Booking.booking_date == day,
+                Booking.status == BookingStatus.CONFIRMED.value,
+                (Booking.start_time < start_time) | (Booking.end_time > end_time),
+            ).limit(1)
+        )
+        if conflict is not None:
+            raise ConflictError("A confirmed booking is outside the requested hours. Move or cancel it and try again.")
+        value = f"{start}:{end}"
+        if setting is None:
+            session.add(ClubSetting(key=key, value=value))
+        else:
+            setting.value = value
+        description = f"Обновил часы кабинета: {_minutes_to_hhmm(start)}–{_minutes_to_hhmm(end)}"
+
+    await log_action(session, user.id, "schedule.date_hours.update", "club_setting", key, f"{description} ({day})")
+    queue_schedule_changed(session)
+    await commit_and_publish(session)
+    return {"date": day, "overridden": hours is not None}
 
 
 async def get_personal_bookings_enabled(session: AsyncSession, telegram_id: int | None = None, require_admin_access: bool = False) -> dict:
@@ -353,8 +409,24 @@ async def get_settings(session: AsyncSession, telegram_id: int) -> dict:
     daily = await get_daily_booking_limit(session, telegram_id)
     future = await get_max_future_bookings(session, telegram_id)
     personal = await get_personal_bookings_enabled(session)
+    today = now_local().date()
+    last = today + timedelta(days=bookings.SCHEDULE_DAYS - 1)
+    overrides = await bookings.list_date_hours(session, today, last)
+    default = (window["start_minutes"], window["end_minutes"])
+    date_hours = []
+    for offset in range(bookings.SCHEDULE_DAYS):
+        day = today + timedelta(days=offset)
+        start, end = bookings.effective_booking_window(default, overrides.get(day))
+        date_hours.append({
+            "date": day,
+            "start_time": _minutes_to_hhmm(start) if start < end else window["start_time"],
+            "end_time": _minutes_to_hhmm(end) if start < end else window["end_time"],
+            "overridden": day in overrides,
+            "is_empty": start >= end,
+        })
     return {
         "days": days,
+        "date_hours": date_hours,
         "window": {"start_time": window["start_time"], "end_time": window["end_time"]},
         "weekly_hours": weekly["weekly_booking_limit_hours"],
         "daily_hours": daily["daily_booking_limit_hours"],

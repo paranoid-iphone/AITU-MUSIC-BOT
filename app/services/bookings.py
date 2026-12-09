@@ -14,6 +14,10 @@ from app.services.errors import ConflictError, ForbiddenError, NotFoundError
 from app.services.users import get_user_by_telegram_id, require_approved
 
 
+SCHEDULE_DAYS = 7
+DATE_HOURS_PREFIX = "booking_date_hours:"
+
+
 async def seed_default_schedule(session: AsyncSession) -> None:
     existing = await session.execute(select(AvailableDay))
     if existing.scalars().first() is not None:
@@ -131,8 +135,8 @@ async def _ensure_booking_range_valid(
     start_dt = datetime.combine(booking_date, start_time)
     if start_dt <= now or start_dt > now + timedelta(days=7):
         raise ConflictError("Booking must start in the future and within the next 7 days")
-    window_start, window_finish = await get_booking_window_minutes(session)
-    if _time_to_minutes(start_time) < window_start or _time_to_minutes(end_time) > window_finish:
+    window_start, window_finish = await get_effective_booking_window(session, booking_date)
+    if not within_room_hours(start_time, end_time, (window_start, window_finish)):
         raise ConflictError("Booking is outside room working hours")
     day_result = await session.execute(select(AvailableDay).where(AvailableDay.day_of_week == booking_date.weekday(), AvailableDay.is_enabled.is_(True)))
     if day_result.scalar_one_or_none() is None:
@@ -213,6 +217,36 @@ async def get_booking_window_minutes(session: AsyncSession) -> tuple[int, int]:
     return start, end
 
 
+async def list_date_hours(session: AsyncSession, first: date, last: date) -> dict[date, tuple[int, int]]:
+    result = await session.execute(
+        select(ClubSetting.key, ClubSetting.value).where(
+            ClubSetting.key.between(f"{DATE_HOURS_PREFIX}{first}", f"{DATE_HOURS_PREFIX}{last}")
+        ).order_by(ClubSetting.key)
+    )
+    overrides = {}
+    for key, value in result:
+        start, end = value.split(":")
+        overrides[date.fromisoformat(key.removeprefix(DATE_HOURS_PREFIX))] = (int(start), int(end))
+    return overrides
+
+
+def effective_booking_window(default: tuple[int, int], override: tuple[int, int] | None) -> tuple[int, int]:
+    if override is None:
+        return default
+    return max(default[0], override[0]), min(default[1], override[1])
+
+
+def within_room_hours(start: time, end: time, window: tuple[int, int]) -> bool:
+    start_minute, end_minute = window
+    end_seconds = _time_to_minutes(end) * 60 + end.second + end.microsecond / 1_000_000
+    return _time_to_minutes(start) >= start_minute and end_seconds <= end_minute * 60
+
+
+async def get_effective_booking_window(session: AsyncSession, target_date: date) -> tuple[int, int]:
+    overrides = await list_date_hours(session, target_date, target_date)
+    return effective_booking_window(await get_booking_window_minutes(session), overrides.get(target_date))
+
+
 async def personal_bookings_are_enabled(session: AsyncSession) -> bool:
     result = await session.execute(select(ClubSetting).where(ClubSetting.key == "personal_bookings_enabled"))
     setting = result.scalar_one_or_none()
@@ -252,7 +286,7 @@ async def list_available_slots(
     )
     booked = [(item.start_time, item.end_time) for item in booked_result.scalars()]
     window_end = now + timedelta(days=7)
-    window_start, window_finish = await get_booking_window_minutes(session)
+    window_start, window_finish = await get_effective_booking_window(session, target_date)
     result = []
     generated_id = 1
     start = window_start
@@ -475,8 +509,8 @@ async def _validate_priority_slot(session: AsyncSession, booking_date: date, sta
         raise ConflictError("Start time must be in the future")
     if booking_date > (now + timedelta(days=PRIORITY_HORIZON_DAYS)).date():
         raise ConflictError(f"Date must be within the next {PRIORITY_HORIZON_DAYS} days")
-    window_start, window_finish = await get_booking_window_minutes(session)
-    if _time_to_minutes(start_time) < window_start or _time_to_minutes(end_time) > window_finish:
+    window_start, window_finish = await get_effective_booking_window(session, booking_date)
+    if not within_room_hours(start_time, end_time, (window_start, window_finish)):
         raise ConflictError("Booking is outside room working hours")
 
 
