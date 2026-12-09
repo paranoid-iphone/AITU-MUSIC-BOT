@@ -129,7 +129,7 @@ async def test_locales_expose_only_webapp_keys(client):
         assert strings and all(key.startswith("webapp.") for key in strings)
     ru = (await client.get("/webapp/api/locales/ru")).json()
     en = (await client.get("/webapp/api/locales/en")).json()
-    assert ru["webapp.free"] == "свободно" and en["webapp.free"] == "free"
+    assert ru["webapp.nav.schedule"] == "Расписание" and en["webapp.nav.schedule"] == "Schedule"
     assert set(en) == set(ru)
     assert [ru[f"webapp.weekday.{index}"] for index in range(7)][:2] == ["Пн", "Вт"]
 
@@ -138,9 +138,9 @@ async def test_locale_falls_back_to_russian_and_rejects_unknown_languages(client
     from app.bot import i18n
 
     original = i18n.load_locale("kz")
-    trimmed = {key: value for key, value in original.items() if key != "webapp.free"}
+    trimmed = {key: value for key, value in original.items() if key != "webapp.nav.schedule"}
     monkeypatch.setattr("app.api.routes.webapp.load_locale", lambda language: trimmed if language == "kz" else original if language == "ru" else {})
-    assert (await client.get("/webapp/api/locales/kz")).json()["webapp.free"] == original["webapp.free"]
+    assert (await client.get("/webapp/api/locales/kz")).json()["webapp.nav.schedule"] == original["webapp.nav.schedule"]
     assert (await client.get("/webapp/api/locales/de")).status_code == 404
 
 

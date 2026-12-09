@@ -469,7 +469,7 @@ async function renderSchedule(screen, token) {
           cell.className = "free";
           markPickable(cell, day.date, minute, minute + step);
         }
-        cell.append(el("span", { className: "empty", text: isFree ? t("webapp.free") : "" }));
+        cell.append(el("span", { className: "empty" })); // an empty cell is free time: no word in it
         if (!isFree && !(state.takeover && upcoming(day.date, minute))) { cell.classList.add("off"); cell.dataset.off = upcoming(day.date, minute) ? "closed" : "past"; }
       }
       row.append(cell);
