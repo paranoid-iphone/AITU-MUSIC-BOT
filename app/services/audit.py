@@ -26,6 +26,13 @@ AUDIT_CATEGORIES = (
 )
 
 
+def who(user) -> str:
+    """How a person is named in audit descriptions: "First Last" as the Mini App shows them, so its journal can link the name."""
+    if user is None:
+        return "система"
+    return f"{user.first_name or ''} {user.last_name or ''}".strip() or user.telegram_username or str(user.telegram_id)
+
+
 async def log_action(
     session: AsyncSession,
     actor_id: int | None,
@@ -33,10 +40,14 @@ async def log_action(
     entity_type: str,
     entity_id: str | int | None = None,
     description: str = "",
+    subject_id: int | None = None,
 ) -> None:
+    """`subject_id` is the users.id the action was about; `description` should name them with `display_name` so the
+    Mini App journal can turn the name into a link."""
     session.add(
         AuditLog(
             actor_id=actor_id,
+            subject_user_id=subject_id,
             action=action,
             entity_type=entity_type,
             entity_id=str(entity_id) if entity_id is not None else None,

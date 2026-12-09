@@ -269,7 +269,7 @@ async def search_users(
 
 
 async def approve_user(session: AsyncSession, admin_telegram_id: int, target_identifier: str) -> User:
-    from app.services.audit import log_action
+    from app.services.audit import log_action, who
 
     admin = await get_user_by_telegram_id(session, admin_telegram_id)
     target = await get_user_by_identifier(session, target_identifier)
@@ -290,7 +290,8 @@ async def approve_user(session: AsyncSession, admin_telegram_id: int, target_ide
         "user.approve",
         "user",
         target.telegram_id,
-        f"Одобрил регистрацию: @{target.telegram_username or target.telegram_id}",
+        f"Одобрил заявку: {who(target)}",
+        subject_id=target.id,
     )
     if not already_approved:
         joined = await _apply_pending_band(session, target)
@@ -307,7 +308,7 @@ async def _apply_pending_band(session: AsyncSession, user: User) -> str:
     Returns the sentence added to the approval message."""
     from app.db.models import Band, BandMember
     from app.services import notices
-    from app.services.audit import log_action
+    from app.services.audit import log_action, who
 
     action, band_id, name, role = user.pending_band_action, user.pending_band_id, user.pending_band_name, user.pending_band_role
     user.pending_band_action = user.pending_band_id = user.pending_band_name = user.pending_band_role = None
@@ -320,7 +321,9 @@ async def _apply_pending_band(session: AsyncSession, user: User) -> str:
             if member.user is not None and member.user.status == UserStatus.APPROVED.value:
                 notices.tell(session, member.user, f"Новый участник в коллективе «{band.name}»: {_display(user)} · {role}", band_news=True)
         session.add(BandMember(band_id=band.id, user_id=user.id, instrument_role=role))
-        await log_action(session, user.id, "band.join", "band", band.id, f"Вступил(а) в коллектив «{band.name}» по приглашению")
+        await log_action(
+            session, user.id, "band.join", "band", band.id, f"Вступил(а) в коллектив «{band.name}» по приглашению", subject_id=user.id
+        )
         return f" Вы в коллективе «{band.name}»."
     if action == "create" and name:
         band = Band(name=name, creator_id=user.id, group_id=user.group_id, responsible_user_id=user.id)
@@ -385,6 +388,9 @@ async def register_from_app(
     user.moderation_reason = None
     user.registration_retry_after = None
     user.applied_at = utcnow()
+    from app.services.audit import log_action, who
+
+    await log_action(session, user.id, "user.register", "user", user.telegram_id, f"Подал(а) заявку: {who(user)}, {study_group}", subject_id=user.id)
     outbox.queue_registration(session, telegram_id)
     await outbox.commit_and_publish(session)
     await session.refresh(user)
@@ -392,7 +398,7 @@ async def register_from_app(
 
 
 async def reject_user(session: AsyncSession, admin_telegram_id: int, target_identifier: str, reason: str | None) -> User:
-    from app.services.audit import log_action
+    from app.services.audit import log_action, who
 
     admin = await get_user_by_telegram_id(session, admin_telegram_id)
     target = await get_user_by_identifier(session, target_identifier)
@@ -410,7 +416,8 @@ async def reject_user(session: AsyncSession, admin_telegram_id: int, target_iden
         "user.reject",
         "user",
         target.telegram_id,
-        f"Отклонил заявку: @{target.telegram_username or target.telegram_id}. Причина: {reason or '-'}",
+        f"Отклонил заявку: {who(target)}. Причина: {reason or '-'}",
+        subject_id=target.id,
     )
     retry_after = format_moment(target.registration_retry_after)
     _notify(
@@ -465,7 +472,7 @@ async def _release_holdings(session: AsyncSession, target: User, actor: User, re
 
 
 async def ban_user(session: AsyncSession, admin_telegram_id: int, target_identifier: str, reason: str | None) -> User:
-    from app.services.audit import log_action
+    from app.services.audit import log_action, who
 
     admin = await get_user_by_telegram_id(session, admin_telegram_id)
     target = await get_user_by_identifier(session, target_identifier)
@@ -486,7 +493,8 @@ async def ban_user(session: AsyncSession, admin_telegram_id: int, target_identif
         "user.ban",
         "user",
         target.telegram_id,
-        f"Забанил пользователя: @{target.telegram_username or target.telegram_id}. Причина: {reason or '-'}",
+        f"Забанил пользователя: {who(target)}. Причина: {reason or '-'}",
+        subject_id=target.id,
     )
     await outbox.commit_and_publish(session)
     await session.refresh(target)
@@ -494,7 +502,7 @@ async def ban_user(session: AsyncSession, admin_telegram_id: int, target_identif
 
 
 async def soft_delete_user(session: AsyncSession, admin_telegram_id: int, target_identifier: str, reason: str | None) -> User:
-    from app.services.audit import log_action
+    from app.services.audit import log_action, who
 
     admin = await get_user_by_telegram_id(session, admin_telegram_id)
     target = await get_user_by_identifier(session, target_identifier)
@@ -507,6 +515,7 @@ async def soft_delete_user(session: AsyncSession, admin_telegram_id: int, target
 
     await _release_holdings(session, target, admin, "Пользователь удалён")
     await revoke_all(session, target)
+    name = who(target)  # the name is erased below
     target.status = UserStatus.DELETED.value
     target.first_name = None
     target.last_name = None
@@ -522,7 +531,8 @@ async def soft_delete_user(session: AsyncSession, admin_telegram_id: int, target
         "user.delete",
         "user",
         target.telegram_id,
-        f"Удалил пользователя: {target_identifier}. Причина: {reason or '-'}",
+        f"Удалил пользователя: {name}. Причина: {reason or '-'}",
+        subject_id=target.id,
     )
     await outbox.commit_and_publish(session)
     await session.refresh(target)

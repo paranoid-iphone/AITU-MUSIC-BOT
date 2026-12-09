@@ -101,10 +101,6 @@ async def _require_admin_holder(session: AsyncSession, actor: User) -> None:
         raise ForbiddenError("Only an admin can assign or revoke the admin role")
 
 
-def _person(user: User) -> str:
-    return f"@{user.telegram_username}" if user.telegram_username else str(user.telegram_id)
-
-
 def _notify(session: AsyncSession, target: User, text: str) -> None:
     if target.notifications_enabled:
         outbox.queue_notification(session, target.telegram_id, text)
@@ -145,7 +141,7 @@ async def list_roles(session: AsyncSession, actor_telegram_id: int) -> list[dict
 
 
 async def create_role(session: AsyncSession, actor_telegram_id: int, name: str, permissions: list[str]) -> Role:
-    from app.services.audit import log_action
+    from app.services.audit import log_action, who
 
     actor = await _actor(session, actor_telegram_id)
     name = _clean_name(name)
@@ -162,7 +158,7 @@ async def create_role(session: AsyncSession, actor_telegram_id: int, name: str, 
 async def update_role(
     session: AsyncSession, actor_telegram_id: int, role_id: int, name: str | None, permissions: list[str] | None
 ) -> Role:
-    from app.services.audit import log_action
+    from app.services.audit import log_action, who
 
     actor = await _actor(session, actor_telegram_id)
     role = await _load_role(session, role_id)
@@ -188,7 +184,7 @@ async def update_role(
 
 async def delete_role(session: AsyncSession, actor_telegram_id: int, role_id: int) -> int:
     """Deletes the role together with its assignments; returns how many people lost it."""
-    from app.services.audit import log_action
+    from app.services.audit import log_action, who
 
     actor = await _actor(session, actor_telegram_id)
     role = await _load_role(session, role_id)
@@ -218,7 +214,7 @@ async def list_assignments(session: AsyncSession, actor_telegram_id: int, role_i
 async def assign_role(
     session: AsyncSession, actor_telegram_id: int, target_identifier: str, role_id: int, group_id: int | None
 ) -> RoleAssignment:
-    from app.services.audit import log_action
+    from app.services.audit import log_action, who
 
     actor = await _actor(session, actor_telegram_id)
     target = await get_user_by_identifier(session, target_identifier)
@@ -248,7 +244,7 @@ async def assign_role(
     await session.flush()
     scope = f" ({group.title})" if group else ""
     await log_action(
-        session, actor.id, "role.assign", "role", role.id, f"Выдал роль «{role.name}»{scope}: {_person(target)}"
+        session, actor.id, "role.assign", "role", role.id, f"Выдал роль «{role.name}»{scope}: {who(target)}", subject_id=target.id
     )
     _notify(session, target, f"Вам выдана роль «{role.name}»{scope} в AITU Music Club Bot.")
     await outbox.commit_and_publish(session)
@@ -256,7 +252,7 @@ async def assign_role(
 
 
 async def revoke_assignment(session: AsyncSession, actor_telegram_id: int, assignment_id: int) -> User:
-    from app.services.audit import log_action
+    from app.services.audit import log_action, who
 
     actor = await _actor(session, actor_telegram_id)
     result = await session.execute(
@@ -277,7 +273,7 @@ async def revoke_assignment(session: AsyncSession, actor_telegram_id: int, assig
     scope = f" ({assignment.group.title})" if assignment.group else ""
     await session.delete(assignment)
     await log_action(
-        session, actor.id, "role.revoke", "role", role.id, f"Снял роль «{role.name}»{scope}: {_person(target)}"
+        session, actor.id, "role.revoke", "role", role.id, f"Снял роль «{role.name}»{scope}: {who(target)}", subject_id=target.id
     )
     _notify(session, target, f"С вас сняли роль «{role.name}»{scope} в AITU Music Club Bot.")
     await outbox.commit_and_publish(session)

@@ -13,6 +13,7 @@ from app.db.models import (
     BookingStatus,
     EventApplication,
     EventApplicationMember,
+    User,
     WaitlistEntry,
 )
 from app.services.errors import ForbiddenError, NotFoundError
@@ -51,6 +52,9 @@ async def create_band(session: AsyncSession, creator_telegram_id: int, name: str
     session.add(band)
     await session.flush()
     session.add(BandMember(band_id=band.id, user_id=creator.id, instrument_role=creator_role, is_owner=True))
+    from app.services.audit import log_action
+
+    await log_action(session, creator.id, "band.create", "band", band.id, f"Создал(а) коллектив «{band.name}»")
     await session.commit()
     await session.refresh(band)
     return band
@@ -125,6 +129,11 @@ async def join_band(session: AsyncSession, telegram_id: int, invite_code: str, i
     member = existing.scalar_one_or_none()
     if member is None:
         session.add(BandMember(band_id=band.id, user_id=user.id, instrument_role=instrument_role))
+        from app.services.audit import log_action, who
+
+        await log_action(
+            session, user.id, "band.join", "band", band.id, f"Вступил(а) в «{band.name}» по коду: {who(user)} — {instrument_role}", subject_id=user.id
+        )
     else:
         member.instrument_role = instrument_role
     await session.commit()
@@ -138,10 +147,14 @@ async def update_member_role(
     requester_telegram_id: int,
     instrument_role: str,
 ) -> BandMember:
-    from app.services.audit import log_action
+    from app.services.audit import log_action, who
 
     requester = await _require_band_manager(session, band_id, requester_telegram_id)
-    result = await session.execute(select(BandMember).where(BandMember.id == member_id, BandMember.band_id == band_id))
+    result = await session.execute(
+        select(BandMember)
+        .where(BandMember.id == member_id, BandMember.band_id == band_id)
+        .options(selectinload(BandMember.user), selectinload(BandMember.band))
+    )
     member = result.scalar_one_or_none()
     if member is None:
         raise NotFoundError("Member not found")
@@ -152,7 +165,8 @@ async def update_member_role(
         "band.member_role",
         "band_member",
         member.id,
-        f"Изменил роль участника #{member.id} в коллективе #{band_id}: {instrument_role}",
+        f"Сменил(а) роль: {who(member.user)} в «{member.band.name}» — {instrument_role}",
+        subject_id=member.user_id,
     )
     await session.commit()
     await session.refresh(member)
@@ -160,7 +174,7 @@ async def update_member_role(
 
 
 async def update_band_name(session: AsyncSession, band_id: int, requester_telegram_id: int, name: str) -> Band:
-    from app.services.audit import log_action
+    from app.services.audit import log_action, who
 
     requester = await _require_band_manager(session, band_id, requester_telegram_id)
     band = await get_band_detail(session, band_id)
@@ -172,7 +186,7 @@ async def update_band_name(session: AsyncSession, band_id: int, requester_telegr
         "band.rename",
         "band",
         band.id,
-        f"Переименовал коллектив: {old_name} -> {name}",
+        f"Переименовал(а) коллектив «{old_name}» → «{name}»",
     )
     if name != old_name:
         queue_schedule_changed(session)  # the schedule image prints band names
@@ -181,7 +195,7 @@ async def update_band_name(session: AsyncSession, band_id: int, requester_telegr
 
 
 async def update_band_responsible(session: AsyncSession, band_id: int, requester_telegram_id: int, member_id: int) -> Band:
-    from app.services.audit import log_action
+    from app.services.audit import log_action, who
 
     requester = await _require_band_manager(session, band_id, requester_telegram_id)
     band = await get_band_detail(session, band_id)
@@ -195,7 +209,8 @@ async def update_band_responsible(session: AsyncSession, band_id: int, requester
         "band.responsible",
         "band",
         band_id,
-        f"Назначил ответственного коллектива #{band_id}: участник #{member_id}",
+        f"Назначил(а) ответственного «{band.name}»: {who(target.user)}",
+        subject_id=target.user_id,
     )
     queue_schedule_changed(session)  # the schedule image prints the responsible person
     await commit_and_publish(session)
@@ -204,7 +219,7 @@ async def update_band_responsible(session: AsyncSession, band_id: int, requester
 
 
 async def transfer_band_owner(session: AsyncSession, band_id: int, requester_telegram_id: int, member_id: int) -> Band:
-    from app.services.audit import log_action
+    from app.services.audit import log_action, who
 
     requester = await _require_band_manager(session, band_id, requester_telegram_id)
     result = await session.execute(select(BandMember).where(BandMember.band_id == band_id))
@@ -216,20 +231,22 @@ async def transfer_band_owner(session: AsyncSession, band_id: int, requester_tel
         member.is_owner = member.id == member_id
     band = await get_band_detail(session, band_id)
     band.creator_id = target.user_id
+    leader = await session.get(User, target.user_id)
     await log_action(
         session,
         requester.id,
         "band.owner",
         "band",
         band_id,
-        f"Назначил лидера коллектива #{band_id}: участник #{member_id}",
+        f"Передал(а) лидерство в «{band.name}»: {who(leader)}",
+        subject_id=target.user_id,
     )
     await session.commit()
     return await get_band_detail(session, band_id)
 
 
 async def remove_band_member(session: AsyncSession, band_id: int, member_id: int, requester_telegram_id: int) -> dict:
-    from app.services.audit import log_action
+    from app.services.audit import log_action, who
 
     requester = await _require_band_manager(session, band_id, requester_telegram_id)
     result = await session.execute(
@@ -253,7 +270,8 @@ async def remove_band_member(session: AsyncSession, band_id: int, member_id: int
         "band.member_remove",
         "band_member",
         member.id,
-        f"Удалил участника из коллектива #{band_id}: {user_name}",
+        f"Убрал(а) из «{band.name}»: {who(member.user)}",
+        subject_id=member.user_id,
     )
     await session.delete(member)
     await session.execute(delete(WaitlistEntry).where(WaitlistEntry.band_id == band_id, WaitlistEntry.user_id == member.user_id))
@@ -262,7 +280,7 @@ async def remove_band_member(session: AsyncSession, band_id: int, member_id: int
 
 
 async def delete_band(session: AsyncSession, band_id: int, requester_telegram_id: int) -> dict:
-    from app.services.audit import log_action
+    from app.services.audit import log_action, who
 
     from app.services.bookings import _lock_bookings, _offer_freed
 
@@ -305,7 +323,7 @@ async def delete_band(session: AsyncSession, band_id: int, requester_telegram_id
         "band.delete",
         "band",
         band.id,
-        f"Удалил коллектив: {band.name}",
+        f"Удалил(а) коллектив «{band.name}»",
     )
     await session.delete(band)
     await session.flush()

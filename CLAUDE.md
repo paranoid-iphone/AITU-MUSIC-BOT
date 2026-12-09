@@ -135,14 +135,21 @@ change their own name, group and language (`fresh_webapp_identity`). "Mine" in t
 rehearsals only (`webapp._own_rows`: no staff time, no band they do not play in). In the app whoever booked answers for a rehearsal
 (`_contacts`: `responsible_*` = the booker, `contact_alt` when they have no @tag); editing a booking may move it to another band or make
 it personal (`update_booking(change_owner=True)`, `owner_options`); `bookings.manage` holders may book past a band's weekly limit
-(«сверх лимита» in the history). The admin user list puts applications first, oldest first. Concerts' selection/order and the admin
-journal/hours screens of the mockup are not served yet (`/concerts/today-dress` returns no items).
+(«сверх лимита» in the history). The admin user list puts applications first, oldest first. Concerts' selection/order of the mockup are
+not served yet (`/concerts/today-dress` returns no items).
 
 Closing the room (`create_priority_booking`, «Закрыть время» in the grid) never asks the owners: a rehearsal inside the closed time
 is cancelled (`preempted`), one that sticks out is shortened to what is left and one around it is split in two (`updated` + a new
 `created` piece). `/priority/preview` returns each row's `outcome` (`cancel|trim|split`, `pieces`) and `notice_template`, the
 message its booker and band members get through `notices.tell` (`closure_notice_text`, keys `closure.*`), with `{reason}` for the
 client to fill in.
+
+The admin's «История» tab is one journal (`/admin/journal` → `services/journal.py`): schedule-history rows of the groups the viewer may
+read plus, with `audit.view`, the action journal (its `booking.*` rows left out as duplicates), typed `booking|member|band|role|user|
+concert|settings` (`audit_type`), with `parts` that link people (`{"person"}`) and bands. `log_action(..., subject_id=users.id)` names
+who an action was about: the journal's person filter uses it, and a description that names them with `audit.who(user)` gets that name
+turned into a link. New actions should pass both. «Часы» (`/admin/hours?week=0..-3`, `services/hours.py`) adds up each person's
+non-staff bookings per calendar week (a band's rehearsal counts to whoever booked it).
 
 ### Moderation side effects, registration notices, journals
 

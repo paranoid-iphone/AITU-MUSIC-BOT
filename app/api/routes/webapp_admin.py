@@ -14,6 +14,7 @@ from sqlalchemy.orm import selectinload
 
 from app.api.webapp_auth import current_webapp_user, fresh_webapp_user
 from app.core.config import settings
+from app.core.timezone import now_local
 from app.db.models import BandMember, Group, User, UserStatus
 from app.db.session import get_session
 from app.schemas.webapp_admin import (
@@ -33,6 +34,8 @@ from app.services import outbox
 from app.services import roles as role_service
 from app.services import users as user_service
 from app.services.errors import ForbiddenError
+from app.services import hours as hours_service
+from app.services import journal as journal_service
 from app.services import schedule_history
 from app.services.permission_catalog import PERMISSIONS
 from app.services.permissions import has_permission_anywhere, permitted_group_ids
@@ -350,6 +353,33 @@ async def history(
         "next_before_id": page[-1]["id"] if len(rows) > limit else None,
         "groups": [_group_payload(group) for group in groups],
     }
+
+
+@router.get("/journal")
+async def journal(
+    type: Literal["booking", "member", "band", "role", "user", "concert", "settings"] | None = None,
+    q: str | None = Query(default=None, max_length=100),
+    person: int | None = Query(default=None, description="telegram_id: only what they did or what was about them"),
+    viewer: User = Depends(history_reader),
+    session: AsyncSession = Depends(get_session),
+) -> dict:
+    """One feed of the club's changes (bookings, rosters, bands, roles, applications, concerts, settings), newest
+    first; the action journal's part only for holders of `audit.view`."""
+    today = now_local().date().isoformat()
+    subject = await user_service.get_user_by_telegram_id(session, person) if person is not None else None
+    if person is not None and subject is None:
+        return {"items": [], "today": today}
+    return {"items": await journal_service.list_journal(session, viewer, type, q, subject), "today": today}
+
+
+@router.get("/hours")
+async def hours(
+    week: int = Query(default=0, ge=-3, le=0),
+    viewer: User = Depends(history_reader),
+    session: AsyncSession = Depends(get_session),
+) -> dict:
+    """Hours booked per person in a calendar week (0 = this one, -1 the one before, down to -3)."""
+    return await hours_service.week_report(session, viewer, week)
 
 
 @router.get("/actions")

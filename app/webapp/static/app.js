@@ -3580,10 +3580,12 @@ function openJournalFor(person) {
   else location.hash = "#/admin";
 }
 
-function journalDay(iso) {
+function journalDay(iso, today) {
   const day = iso.slice(0, 10);
-  if (day === "2026-12-08") return "Сегодня";
-  if (day === "2026-12-07") return "Вчера";
+  const yesterday = new Date(`${today}T12:00:00`);
+  yesterday.setDate(yesterday.getDate() - 1);
+  if (day === today) return "Сегодня";
+  if (day === yesterday.toISOString().slice(0, 10)) return "Вчера";
   return fullDate(day);
 }
 
@@ -3621,7 +3623,7 @@ async function journalView() {
     who.hidden = !js.person;
     const groups = [];
     for (const item of data.items) {
-      const day = journalDay(item.at);
+      const day = journalDay(item.at, data.today);
       if (!groups.length || groups[groups.length - 1].day !== day) groups.push({ day, items: [] });
       groups[groups.length - 1].items.push(item);
     }

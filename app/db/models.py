@@ -89,6 +89,8 @@ class AuditLog(Base):
     entity_type: Mapped[str] = mapped_column(String(80))
     entity_id: Mapped[str | None] = mapped_column(String(80), nullable=True)
     description: Mapped[str] = mapped_column(String(500), default="")
+    # users.id of the person the action was about (no foreign key, see migration 0008); the Mini App journal links them.
+    subject_user_id: Mapped[int | None] = mapped_column(Integer, nullable=True, index=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
 
     actor: Mapped["User | None"] = relationship("User", foreign_keys=[actor_id])
