@@ -201,6 +201,10 @@ class Booking(Base):
     request_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
     cancelled_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
     cancel_reason: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    # Related fragments keep the original rolling-quota start and share one future-booking count.
+    quota_start_time: Mapped[time | None] = mapped_column(Time, nullable=True)
+    split_from_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    closure_preview_token: Mapped[str | None] = mapped_column(String(160), nullable=True, unique=True, index=True)
     repeat_offered_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     # Club-local moments the rehearsal reminders went out (services/reminders.py); cleared when the booking is moved.
     reminded_evening_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)

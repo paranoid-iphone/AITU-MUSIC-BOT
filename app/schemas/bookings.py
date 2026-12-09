@@ -1,6 +1,7 @@
 from datetime import date, time
+from typing import Annotated
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, StringConstraints
 
 
 class BookingRepeat(BaseModel):
@@ -68,3 +69,11 @@ class WebAppPriorityCreate(BaseModel):
 class PriorityBookingResult(BaseModel):
     booking: BookingRead
     cancelled: list[dict]
+
+
+class WebAppClosurePreview(WebAppPriorityCreate):
+    title: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=150)]
+
+
+class WebAppClosureCommit(WebAppClosurePreview):
+    token: str = Field(pattern=r"^[0-9a-f]{160}$")

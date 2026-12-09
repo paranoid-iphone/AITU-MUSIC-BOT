@@ -202,7 +202,11 @@ async def count_band_future_bookings(session: AsyncSession, band_id: int, now: d
             Booking.booking_date >= now.date(),
         )
     )
-    return sum(1 for item in result.scalars() if datetime.combine(item.booking_date, item.start_time) > now)
+    return len({
+        item.split_from_id or item.id
+        for item in result.scalars()
+        if datetime.combine(item.booking_date, item.quota_start_time or item.start_time) > now
+    })
 
 
 async def get_booking_window_minutes(session: AsyncSession) -> tuple[int, int]:
@@ -329,7 +333,7 @@ async def get_band_booked_minutes_in_window(
     result = await session.execute(stmt)
     total = 0
     for booking in result.scalars():
-        booking_start = datetime.combine(booking.booking_date, booking.start_time)
+        booking_start = datetime.combine(booking.booking_date, booking.quota_start_time or booking.start_time)
         if booking_start <= now or booking_start > window_end:
             continue
         total += _duration_minutes(booking.start_time, booking.end_time)
@@ -546,7 +550,10 @@ async def preview_priority_booking(
         raise NotFoundError("User not found")
     await _require_priority_rights(session, user)
     await _validate_priority_slot(session, booking_date, start_time, end_time)
-    return [_preempted_row(item) for item in await _overlapping_confirmed(session, booking_date, start_time, end_time)]
+    affected = await _overlapping_confirmed(session, booking_date, start_time, end_time)
+    if any(item.source == "closure" for item in affected):
+        raise ConflictError("This time is held by the studio staff")
+    return [_preempted_row(item) for item in affected]
 
 
 async def create_priority_booking(
@@ -568,6 +575,8 @@ async def create_priority_booking(
     await _lock_bookings(session)
     await _validate_priority_slot(session, booking_date, start_time, end_time)
     affected = await _overlapping_confirmed(session, booking_date, start_time, end_time)
+    if any(item.source == "closure" for item in affected):
+        raise ConflictError("This time is held by the studio staff")
     cancelled_rows = [_preempted_row(item) for item in affected]
     reason = f"Вытеснено {'админом' if by_admin else 'ДСВР'}: {title}"[:255]
     for item in affected:
@@ -737,6 +746,8 @@ async def update_booking(
     if old_slot != (booking.booking_date, booking.start_time, booking.end_time):
         await _offer_freed(session, [old_slot])
         booking.reminded_evening_at = booking.reminded_soon_at = None  # remind about the new time (services/reminders.py)
+        booking.quota_start_time = None
+        booking.split_from_id = None
     if commit:
         await commit_and_publish(session)
         await session.refresh(booking)
@@ -806,7 +817,8 @@ async def list_schedule(session: AsyncSession, viewer=None) -> list[dict]:
     rows = []
     for booking in result.scalars().unique():
         slot_start = datetime.combine(booking.booking_date, booking.start_time)
-        if slot_start <= now or slot_start > window_end:
+        slot_end = datetime.combine(booking.booking_date, booking.end_time)
+        if slot_start > window_end or slot_end <= now or (slot_start <= now and booking.source != "closure"):
             continue
         created_by = booking.created_by
         rows.append(
@@ -816,6 +828,7 @@ async def list_schedule(session: AsyncSession, viewer=None) -> list[dict]:
                 "band_name": booking_owner_label(booking),
                 **booking_owner_info(booking),
                 "created_by": person_name(created_by),
+                "is_closure": booking.source == "closure",
                 "booking_date": booking.booking_date,
                 "start_time": booking.start_time,
                 "end_time": booking.end_time,

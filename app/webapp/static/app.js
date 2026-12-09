@@ -334,7 +334,7 @@ function pickRange(date, from, to) {
 
 function applySelection() {
   const selection = state.selection;
-  for (const cell of document.querySelectorAll("td[data-from]")) {
+  for (const cell of document.querySelectorAll(".schedule [data-from]")) {
     const selected =
       Boolean(selection) && cell.dataset.date === selection.date && Number(cell.dataset.from) >= selection.from && Number(cell.dataset.to) <= selection.to;
     cell.classList.toggle("selected", selected);
@@ -357,11 +357,11 @@ function renderSelectionBar() {
       ` ${minutesToTime(selection.from)}–${minutesToTime(selection.to)} · ${formatMinutes(selection.to - selection.from)}`,
     ]),
     el("button", { className: "btn secondary", type: "button", text: t("webapp.select.clear") }),
-    el("button", { className: "btn", type: "button", text: t(state.takeover ? "webapp.takeover.take" : "webapp.select.book") })
+    el("button", { className: "btn", type: "button", text: t(state.takeover ? (canCloseRoom() ? "webapp.closure.close" : "webapp.takeover.take") : "webapp.select.book") })
   );
   const [clear, book] = bar.querySelectorAll("button");
   clear.addEventListener("click", () => { state.selection = null; applySelection(); });
-  book.addEventListener("click", state.takeover ? openTakeoverForm : openBookingForm);
+  book.addEventListener("click", state.takeover ? (canCloseRoom() ? openClosureForm : openTakeoverForm) : openBookingForm);
 }
 
 async function renderSchedule(screen, token) {
@@ -374,6 +374,7 @@ async function renderSchedule(screen, token) {
   if (selection && (!withinDateHours(data, selection.date, selection.from, selection.to)
     || (!state.takeover && !cellsAreFree(selection.date, selection.from, selection.to)))) state.selection = null;
 
+  const closing = state.takeover && canCloseRoom();
   const byStart = new Map();
   const covered = new Set();
   for (const item of data.bookings) {
@@ -414,6 +415,16 @@ async function renderSchedule(screen, token) {
     endRun();
   }
 
+  function wholeDayButton(day) {
+    if (!closing || day.date <= data.today) return null;
+    const button = el("button", { className: "btn secondary", type: "button", text: t("webapp.closure.whole_day") });
+    button.addEventListener("click", () => {
+      state.selection = { date: day.date, from: data.window_start_minutes, to: data.window_end_minutes };
+      applySelection();
+    });
+    return button;
+  }
+
   const head = el("tr", {}, [
     el("th", { text: t("webapp.time") }),
     ...data.days.map((day) =>
@@ -421,6 +432,7 @@ async function renderSchedule(screen, token) {
         t(`webapp.weekday.${day.weekday}`),
         el("br"),
         shortDate(day.date),
+        wholeDayButton(day),
       ])
     ),
   ]);
@@ -428,7 +440,6 @@ async function renderSchedule(screen, token) {
   const bookable = canBook();
   const step = data.slot_minutes;
   const nowMinutes = timeToMinutes(data.now.slice(11, 16));
-  // In takeover mode any cell that has not started yet can be picked, busy or not.
   const markPickable = (cell, date, from, to) => {
     cell.dataset.date = date;
     cell.dataset.from = String(from);
@@ -436,6 +447,19 @@ async function renderSchedule(screen, token) {
     cell.classList.add("pick");
   };
   const upcoming = (date, from) => date > data.today || (date === data.today && from > nowMinutes);
+  function markBlock(cell, date, from, to) {
+    if (!closing) {
+      if (state.takeover && upcoming(date, from)) markPickable(cell, date, from, to);
+      return;
+    }
+    const overlay = el("div", { className: "closure-cells" });
+    for (let minute = from; minute < to; minute += step) {
+      const slot = el("div");
+      if (upcoming(date, minute)) markPickable(slot, date, minute, minute + step);
+      overlay.append(slot);
+    }
+    cell.append(overlay);
+  }
   for (let minute = data.window_start_minutes; minute < data.window_end_minutes; minute += data.slot_minutes) {
     const time = minutesToTime(minute);
     const row = el("tr", {}, [el("td", { className: "time", text: time })]);
@@ -449,20 +473,18 @@ async function renderSchedule(screen, token) {
         const block = bookingBlock(item);
         if (cell.rowSpan === 1) block.classList.add("short");
         cell.append(block);
-        if (state.takeover && upcoming(day.date, timeToMinutes(item.start_time))
-          && withinDateHours(data, day.date, timeToMinutes(item.start_time), timeToMinutes(item.end_time))) {
-          markPickable(cell, day.date, timeToMinutes(item.start_time), timeToMinutes(item.end_time));
-        }
+        const end = minute + cell.rowSpan * step;
+        if (withinDateHours(data, day.date, minute, end)) markBlock(cell, day.date, minute, end);
       } else if (closedStart.has(key)) {
         const { length, outside } = closedStart.get(key);
         cell.rowSpan = length;
-        if (!outside && state.takeover && upcoming(day.date, minute)) markPickable(cell, day.date, minute, minute + length * step);
         cell.append(el("div", { className: "closed" }, [
           el("div", { className: "closed-label" }, [
             el("div", { className: "closed-title", text: t(outside ? "webapp.room_unavailable" : "webapp.day_busy") }),
             !outside && closedByDate.get(day.date) ? el("div", { className: "closed-note", text: closedByDate.get(day.date) }) : null,
           ]),
         ]));
+        if (!outside) markBlock(cell, day.date, minute, minute + cell.rowSpan * step);
       } else {
         const isFree = state.free.has(day.date) && state.free.get(day.date).has(time);
         if (state.takeover) {
@@ -480,12 +502,12 @@ async function renderSchedule(screen, token) {
 
   const table = el("table", { className: `schedule${state.takeover ? " takeover" : ""}` }, rows);
   table.addEventListener("click", (event) => {
-    const cell = event.target.closest("td[data-from]");
+    const cell = event.target.closest("[data-from]");
     if (cell) pickRange(cell.dataset.date, Number(cell.dataset.from), Number(cell.dataset.to));
   });
   const previous = screen.querySelector(".grid-wrap");
   const wrap = el("div", { className: "grid-wrap" }, [table]);
-  const hintKey = state.takeover ? "webapp.takeover.hint" : bookable ? "webapp.select.hint" : "webapp.select.hint_readonly";
+  const hintKey = state.takeover ? (closing ? "webapp.closure.hint" : "webapp.takeover.hint") : bookable ? "webapp.select.hint" : "webapp.select.hint_readonly";
   const hint = el("div", { className: "notice hint", text: t(hintKey) });
   screen.replaceChildren(scheduleDayControls(data), hint, ...(canTakeOver() ? [takeoverToggle()] : []), wrap);
   if (previous) {
@@ -505,11 +527,11 @@ function bookingBlock(item) {
   const purpose = t(`webapp.purpose.${item.purpose}`, item.purpose);
   const block = el("div", { className: `event${item.purpose === "staff" ? " staff" : ""}`, role: "button", tabindex: "0" }, [
     el("div", { className: "song", text: item.song_title || t("webapp.song_missing") }),
-    el("div", { className: "band", text: `${ownerLabel(item)}${group}` }),
+    el("div", { className: "band", text: item.is_closure ? t("webapp.closure.closed") : `${ownerLabel(item)}${group}` }),
     responsible ? el("div", { className: "resp", text: responsible }) : null,
     el("div", { className: "purpose", text: `${item.start_time.slice(0, 5)}-${item.end_time.slice(0, 5)} · ${purpose}` }),
   ]);
-  // In takeover mode the tap belongs to the cell (it selects the whole booking), not to the card.
+  // In takeover mode the grid handles selection.
   block.addEventListener("click", () => { if (!state.takeover) openBookingCard(item); });
   return block;
 }
@@ -518,6 +540,10 @@ function bookingBlock(item) {
 
 function canTakeOver() {
   return Boolean(canBook() && can("bookings.priority"));
+}
+
+function canCloseRoom() {
+  return canTakeOver() && state.me.is_admin;
 }
 
 function takeoverToggle() {
@@ -610,6 +636,83 @@ async function openTakeoverForm() {
     haptic("success");
     toast(t("webapp.takeover.done"));
     render();
+  });
+  openSheet([form]);
+}
+
+function openClosureForm() {
+  const selection = state.selection;
+  if (!selection || !canCloseRoom()) return;
+  const body = {
+    booking_date: selection.date,
+    start_time: minutesToTime(selection.from),
+    end_time: minutesToTime(selection.to),
+  };
+  const reason = textField(t("webapp.closure.reason"), "closure-reason");
+  const impact = el("div", { "aria-live": "polite" });
+  const error = el("div", { className: "form-error", role: "alert" });
+  const submit = el("button", { className: "btn", type: "submit", text: t("webapp.closure.preview") });
+  const cancel = el("button", { className: "btn secondary", type: "button", text: t("webapp.form.cancel") });
+  cancel.addEventListener("click", closeSheet);
+  const form = el("form", { className: "form" }, [
+    el("h2", { text: t("webapp.closure.close") }),
+    el("div", { className: "summary", text: `${weekdayLabel(selection.date)} ${shortDate(selection.date)} · ${body.start_time}–${body.end_time}` }),
+    reason.field, impact, error,
+    el("div", { className: "actions" }, [submit, cancel]),
+  ]);
+  let token;
+  function resetPreview() {
+    token = null;
+    impact.replaceChildren();
+    submit.textContent = t("webapp.closure.preview");
+  }
+  reason.input.addEventListener("input", resetPreview);
+  form.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    if (submit.disabled) return;
+    const title = reason.input.value.trim();
+    if (!title) {
+      error.textContent = t("webapp.takeover.title_required");
+      return;
+    }
+    error.textContent = "";
+    reason.input.disabled = submit.disabled = true;
+    try {
+      if (!token) {
+        const preview = await api("/priority/closure/preview", { method: "POST", body: { ...body, title } });
+        token = preview.token;
+        impact.replaceChildren(...(preview.bookings.length ? preview.bookings.map((row) =>
+          el("div", { className: "notice" }, [
+            el("strong", { text: affectedLine(row) }),
+            el("div", { text: fill("webapp.closure.covered", { interval: row.covered }) }),
+            el("div", { text: row.remaining.length
+              ? fill("webapp.closure.shortened", { intervals: row.remaining.join(", ") })
+              : t("webapp.closure.cancelled") }),
+            el("div", { text: fill("webapp.closure.quota", { minutes: row.returned_minutes }) }),
+            ...row.notifications.map((notice) => el("div", {}, [
+              el("strong", { text: notice.name }),
+              el("div", { className: "closure-message", text: notice.text }),
+            ])),
+            row.notifications.length ? null : el("div", { text: t("webapp.closure.no_notification") }),
+          ])
+        ) : [el("div", { className: "notice", text: t("webapp.takeover.none") })]));
+        submit.textContent = t("webapp.closure.confirm");
+        return;
+      }
+      await api("/priority/closure", { method: "POST", body: { ...body, title, token } });
+      if (form.isConnected) closeSheet();
+      state.selection = null;
+      state.takeover = false;
+      haptic("success");
+      toast(t("webapp.closure.done"));
+      render();
+    } catch (failure) {
+      if (failure.status === 409) resetPreview();
+      error.textContent = sessionAwareMessage(failure, "webapp.takeover.error");
+      haptic("error");
+    } finally {
+      reason.input.disabled = submit.disabled = false;
+    }
   });
   openSheet([form]);
 }

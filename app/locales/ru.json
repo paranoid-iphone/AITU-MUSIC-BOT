@@ -465,5 +465,20 @@
   "webapp.admin.history.action.cancelled": "отменил(а) бронь",
   "webapp.admin.history.action.preempted": "вытеснил(а) бронь (ДСВР)",
   "webapp.admin.history.action.auto_assigned": "авто-распределение",
-  "webapp.admin.history.action.restored": "восстановил(а) бронь из Sheets"
+  "webapp.admin.history.action.restored": "восстановил(а) бронь из Sheets",
+  "webapp.closure.whole_day": "Весь день",
+  "webapp.closure.close": "Закрыть время",
+  "webapp.closure.hint": "Выберите ячейки или весь день.",
+  "webapp.closure.closed": "Зал закрыт",
+  "webapp.closure.reason": "Причина закрытия",
+  "webapp.closure.preview": "Предпросмотр",
+  "webapp.closure.confirm": "Подтвердить закрытие",
+  "webapp.closure.done": "Время закрыто.",
+  "webapp.closure.covered": "Закрытая часть: {interval}",
+  "webapp.closure.quota": "Возврат в недельный лимит: {minutes} мин",
+  "webapp.closure.no_notification": "Уведомление не отправляется.",
+  "webapp.closure.shortened": "Репетиция сокращена до {intervals}",
+  "webapp.closure.cancelled": "Репетиция отменена",
+  "closure.message": "Зал занят: {date} {original} · {who} · {what}\nЗакрыто {covered} · {reason}\n{outcome}. Возврат в недельный лимит: {minutes} мин.",
+  "webapp.error.code.closure_changed": "Расписание изменилось. Проверьте новый предпросмотр."
 }

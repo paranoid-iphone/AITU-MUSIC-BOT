@@ -29,6 +29,7 @@ _FIXED_MESSAGES = (
     ("date_hours_bounds", "Date hours must stay within the default room hours"),
     ("date_hours_conflict", "A confirmed booking is outside the requested hours. Move or cancel it and try again."),
     # booking rules
+    ("closure_changed", "The room closure preview has changed"),
     ("slot_unavailable", "Slot is not available"),
     ("outside_hours", "Booking is outside room working hours"),
     ("bad_duration", "Booking duration must be a positive 30-minute step"),

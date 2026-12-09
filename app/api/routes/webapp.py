@@ -30,6 +30,8 @@ from app.schemas.bookings import (
     PriorityBookingResult,
     WebAppBookingCreate,
     WebAppBookingUpdate,
+    WebAppClosureCommit,
+    WebAppClosurePreview,
     WebAppPriorityCreate,
 )
 from app.schemas.move_requests import MoveRequestRead, WebAppMoveRequestCreate
@@ -43,6 +45,7 @@ from app.services import waitlist as waitlist_service
 from app.services import users as user_service
 from app.services.errors import NotFoundError
 from app.services import roles as role_service
+from app.services import room_closures
 from app.services.permissions import can_manage_band, holds_admin_role, permission_summary
 from app.services.schedule_history import person_name
 
@@ -252,6 +255,24 @@ async def create_priority_booking(
     return await booking_service.create_priority_booking(
         session, user.telegram_id, payload.booking_date, payload.start_time, payload.end_time, payload.title
     )
+
+
+@router.post("/priority/closure/preview")
+async def preview_closure(
+    payload: WebAppClosurePreview,
+    user: User = Depends(fresh_webapp_user),
+    session: AsyncSession = Depends(get_session),
+) -> dict:
+    return await room_closures.preview(session, user, payload)
+
+
+@router.post("/priority/closure")
+async def commit_closure(
+    payload: WebAppClosureCommit,
+    user: User = Depends(fresh_webapp_user),
+    session: AsyncSession = Depends(get_session),
+) -> dict:
+    return await room_closures.close(session, user, payload)
 
 
 def _move_row(row: dict) -> dict:

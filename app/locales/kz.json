@@ -465,5 +465,20 @@
   "webapp.admin.history.action.cancelled": "броньды жойды",
   "webapp.admin.history.action.preempted": "броньды ығыстырды (ДСВР)",
   "webapp.admin.history.action.auto_assigned": "авто-бөлу",
-  "webapp.admin.history.action.restored": "броньды Sheets-тен қалпына келтірді"
+  "webapp.admin.history.action.restored": "броньды Sheets-тен қалпына келтірді",
+  "webapp.closure.whole_day": "Күні бойы",
+  "webapp.closure.close": "Уақытты жабу",
+  "webapp.closure.hint": "Ұяшықтарды немесе бүкіл күнді таңдаңыз.",
+  "webapp.closure.closed": "Зал жабық",
+  "webapp.closure.reason": "Жабылу себебі",
+  "webapp.closure.preview": "Алдын ала қарау",
+  "webapp.closure.confirm": "Жабуды растау",
+  "webapp.closure.done": "Уақыт жабылды.",
+  "webapp.closure.covered": "Жабылған аралық: {interval}",
+  "webapp.closure.quota": "Апталық лимитке қайтарылды: {minutes} мин",
+  "webapp.closure.no_notification": "Хабарлама жіберілмейді.",
+  "webapp.closure.shortened": "Дайындық уақыты {intervals} аралығына қысқартылды",
+  "webapp.closure.cancelled": "Дайындық тоқтатылды",
+  "closure.message": "Зал бос емес: {date} {original} · {who} · {what}\nЖабылған уақыт {covered} · {reason}\n{outcome}. Апталық лимитке қайтарылды: {minutes} мин.",
+  "webapp.error.code.closure_changed": "Кесте өзгерді. Жаңа алдын ала көріністі тексеріңіз."
 }

@@ -18,6 +18,7 @@ from sqlalchemy.orm import selectinload
 from app.core.config import settings
 from app.core.timezone import now_local
 from app.db.models import Band, BandMember, Booking, BookingStatus, User, UserStatus
+from app.services import bookings
 from app.services.outbox import commit_and_publish, queue_rehearsal_reminder
 
 EVENING_AT = time(20, 0)
@@ -54,6 +55,7 @@ def _text(booking: Booking, day_word: str) -> str:
 
 async def send_reminders(session: AsyncSession) -> int:
     """Queue the reminders that are due now. Returns how many bookings were reminded."""
+    await bookings._lock_bookings(session)
     now = now_local()
     tomorrow = now.date() + timedelta(days=1)
     result = await session.execute(

@@ -465,5 +465,20 @@
   "webapp.admin.history.action.cancelled": "cancelled a booking",
   "webapp.admin.history.action.preempted": "preempted a booking (DSVR)",
   "webapp.admin.history.action.auto_assigned": "automatic allocation",
-  "webapp.admin.history.action.restored": "restored a booking from Sheets"
+  "webapp.admin.history.action.restored": "restored a booking from Sheets",
+  "webapp.closure.whole_day": "Whole day",
+  "webapp.closure.close": "Close time",
+  "webapp.closure.hint": "Select time cells or the whole day.",
+  "webapp.closure.closed": "Room closed",
+  "webapp.closure.reason": "Reason for closure",
+  "webapp.closure.preview": "Preview",
+  "webapp.closure.confirm": "Confirm closure",
+  "webapp.closure.done": "Time closed.",
+  "webapp.closure.covered": "Closed interval: {interval}",
+  "webapp.closure.quota": "Returned to weekly quota: {minutes} min",
+  "webapp.closure.no_notification": "No notification will be sent.",
+  "webapp.closure.shortened": "Rehearsal shortened to {intervals}",
+  "webapp.closure.cancelled": "Rehearsal cancelled",
+  "closure.message": "Room unavailable: {date} {original} · {who} · {what}\nClosed {covered} · {reason}\n{outcome}. Returned to weekly quota: {minutes} min.",
+  "webapp.error.code.closure_changed": "The schedule changed. Review a new preview."
 }
