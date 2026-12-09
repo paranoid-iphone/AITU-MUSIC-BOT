@@ -96,7 +96,6 @@ main { padding: 12px; }
 .date-summary strong { display: block; margin: 2px 0; font-size: 17px; font-variant-numeric: tabular-nums; }
 .date-summary .btn { min-height: 44px; padding: 6px 9px; font-size: 12px; }
 .more-link { display: block; width: fit-content; padding: 9px 0; color: var(--link); font-weight: 620; }
-.more-card .more-link + .more-link { border-top: 1px solid var(--line); }
 .screen-heading { margin: 0 0 14px; }
 .concert-nav { display: flex; gap: 5px; flex-wrap: wrap; margin-bottom: 12px; }
 .concert-nav a { display: grid; place-items: center; min-height: 44px; padding: 0 9px; border: 1px solid var(--line); border-radius: 7px; color: var(--link); text-decoration: none; }
@@ -193,8 +192,6 @@ table.schedule {
 .notice.hint { margin-bottom: 6px; padding: 2px 4px; border-radius: 0; background: none; font-size: 12px; line-height: 1.3; }
 .event { cursor: pointer; }
 .schedule td.free, .schedule td.pick { cursor: pointer; -webkit-tap-highlight-color: transparent; }
-.takeover-toggle { margin: 0 0 8px 4px; padding: 7px 12px; font-size: 13px; }
-.schedule.takeover td.pick:hover { background: color-mix(in srgb, #d65a4a 12%, var(--bg)); }
 .schedule td.free:hover { background: color-mix(in srgb, var(--accent) 8%, var(--bg)); }
 .schedule td.selected {
   background: color-mix(in srgb, var(--accent) 34%, var(--bg));
@@ -489,10 +486,7 @@ body { --col: 1240px; }
 .bot-message { display: grid; gap: 6px; margin: 0 0 10px; padding: 12px 14px; border-radius: 4px 14px 14px 14px; background: #e3f0fb; color: #12293d; font-size: 14px; }
 .bot-message .btn { justify-self: start; }
 .bot-from { color: #2a6fb0; font-size: 12px; font-weight: 700; }
-.bot-message.preview { margin-top: 12px; }
 .bot-message[hidden] { display: none; }
-.takeover-toggle { margin: 0 0 8px; }
-.schedule.takeover th .day-edit { color: #c0392b; }
 .sheet-note { margin-top: 10px; }
 .chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
 .chip { min-height: 36px; padding: 6px 12px; border: 1px solid var(--line); border-radius: 999px; color: var(--text); background: var(--bg); font: inherit; font-size: 13px; cursor: pointer; }
@@ -500,12 +494,6 @@ body { --col: 1240px; }
 .chip:disabled { cursor: default; }
 .reminder-chips { margin: -2px 0 10px; align-items: center; }
 .reminder-chips[hidden] { display: none; }
-.affected { margin-top: 4px; border: 1px solid #f0c8bf; border-radius: 12px; overflow: hidden; }
-.affected-title { padding: 8px 12px; color: #9a3324; background: #fbe9e5; font-size: 13px; font-weight: 700; }
-.affected-row { display: grid; gap: 2px; padding: 10px 12px; border-top: 1px solid #f3d9d3; font-size: 14px; }
-.affected-outcome { color: var(--hint); font-variant-numeric: tabular-nums; }
-.affected-outcome.cancel strong { color: #c0392b; }
-.affected-outcome.trim strong { color: #9a6300; }
 .owner-search { margin-top: 6px; }
 .owner-list.long { max-height: 300px; overflow-y: auto; }
 .owner-opt[hidden] { display: none !important; }
@@ -579,6 +567,7 @@ body:has(.onboarding) #screen { padding-bottom: 24px; }
 .stepper li:first-child::before { display: none; }
 .stepper .dot { position: relative; z-index: 1; width: 14px; height: 14px; border-radius: 50%; border: 2px solid var(--line); background: var(--bg); }
 .stepper strong { color: var(--text); font-size: 12px; font-weight: 600; }
+.stepper li > span:last-child { max-width: 100%; font-size: 10.5px; line-height: 1.25; overflow-wrap: anywhere; } /* "прошедших" next to "ген. 14:00" on a narrow phone */
 .stepper li.past .dot { border-color: var(--accent); background: var(--accent); }
 .stepper li.past::before, .stepper li.now::before { background: var(--accent); }
 .stepper li.now .dot { border-color: var(--accent); box-shadow: 0 0 0 4px color-mix(in srgb, var(--accent) 22%, transparent); }
@@ -744,7 +733,6 @@ td.off { cursor: help; }
 .help-q:active { background: color-mix(in srgb, var(--accent) 12%, var(--bg)); }
 
 /* round 9b */
-.affected-outcome.split strong { color: #9a6300; }
 .pending-band { font-weight: 600; }
 
 /* round 10: title suggestions */

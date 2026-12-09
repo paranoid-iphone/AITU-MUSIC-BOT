@@ -234,6 +234,7 @@ Everything is read from `.env` (see `.env.example`); `app/core/config.py` has th
 | `WEBAPP_BASE_URL` | – | public https URL of the Mini App; overrides `NGROK_DOMAIN` and the ngrok API |
 | `NGROK_AUTHTOKEN`, `NGROK_DOMAIN`, `NGROK_API_URL` | – | the tunnel. With a reserved `NGROK_DOMAIN` (`my-club.ngrok-free.app`) the Mini App link survives restarts; empty = random address, found through the ngrok API |
 | `INITIAL_ADMIN_TELEGRAM_IDS` | – | comma-separated Telegram ids that become admins on `/start` and cannot be demoted or banned |
+| `SUPPORT_TELEGRAM_ID` | first initial admin | Telegram id that the Mini App's «Написать админу» opens; the button uses that person's current @tag, so a changed tag needs no config change |
 | `REGISTRATION_RETRY_HOURS` | `24` | cooldown before a rejected registration may be resubmitted (shown in club time) |
 | `DEFAULT_LANGUAGE` | `ru` | language of users who have not chosen one (`ru`, `en`, `kz`) |
 | `TIMEZONE` | `Asia/Almaty` | club clock used for bookings, deadlines and the Sunday job |

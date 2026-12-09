@@ -530,7 +530,9 @@ async def me(
             "permissions": {},
             "telegram_first_name": identity.telegram_user.get("first_name"),
             "reminder_offsets": ["evening", "120"],
+            "admin_contact": await user_service.admin_contact(session),
         }
+    await user_service.sync_username(session, user, identity.telegram_user.get("username"))
     group = await session.get(Group, user.group_id) if user.group_id else None
     return {
         "registered": True,
@@ -560,6 +562,7 @@ async def me(
         "applied_at": _local_iso(user.applied_at or user.created_at),
         "pending_band": {"kind": user.pending_band_action, "name": user.pending_band_name} if user.pending_band_action else None,
         "bot_username": await bot_identity.bot_username(),  # for band invite links
+        "admin_contact": await user_service.admin_contact(session),  # "write to the admin" in Help
     }
 
 

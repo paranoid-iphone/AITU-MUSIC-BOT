@@ -215,7 +215,8 @@ def staff_inline_keyboard(permissions: list[str], is_admin: bool, webapp_base_ur
         if holds("users.moderate"):
             rows.append([mini_app_button("Заявки", webapp_base_url, "admin", tab="requests")])
         if holds("bookings.priority"):
-            rows.append([mini_app_button("Занять время (приоритет ДСВР)", webapp_base_url, "schedule", mode="takeover")])
+            # select free time, «Записаться», «Для кого» → «Занято клубом (стафф)»
+            rows.append([mini_app_button("Занять время для клуба", webapp_base_url, "schedule")])
         if holds("schedule.history"):
             rows.append([mini_app_button("История расписания", webapp_base_url, "admin", tab="history")])
         if holds("audit.view"):

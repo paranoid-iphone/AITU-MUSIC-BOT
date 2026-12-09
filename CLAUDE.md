@@ -48,7 +48,8 @@ Two processes share one codebase and talk over HTTP + Redis:
   message of a `ServiceError` to `{"detail", "code", "params"}` (`main.py` handler); the client shows `webapp.error.code.<code>`. A new
   user-facing error message needs an entry in `_FIXED_MESSAGES` / `_NUMBERED_MESSAGES` and the three locale keys, or it stays English
   (`tests/test_error_codes.py` catches reworded messages and missing translations). `app.js` shows a thin loading bar for slow calls, sends
-  identical in-flight writes once (double tap) and turns a 401 into "session expired" (`loadFailureText`). The bot sets the chat menu button to the Mini App on startup (`bot/menu_button.py`). A middleware hides everything but
+  identical in-flight writes once (double tap) and turns a 401 into "session expired" (`loadFailureText`). The Help screen's pictures are `app/webapp/static/help/<lang>/<topic>.jpg`, real screens of a demo club; retake them after
+  visible UI changes with `bash scripts/help_shots/run.sh` (frozen 14:30 clock, needs Node + Playwright and Pillow). The bot sets the chat menu button to the Mini App on startup (`bot/menu_button.py`). A middleware hides everything but
   `/webapp/*` and `/health` from requests carrying `X-Forwarded-Host` (i.e. coming through the ngrok tunnel).
 - **Bot** (`app/bot/`): never touches the DB. It calls the backend through `BackendClient` (`api_client.py`), which turns
   HTTP errors into `RuntimeError(detail)`. Feature routers (`handlers_planning/repeat/move/waitlist`) are included
@@ -65,7 +66,7 @@ Two processes share one codebase and talk over HTTP + Redis:
   The user-facing notifications for approve / reject / role changes (giving or taking a role)
   are queued by the services (`services/users.py`, `services/roles.py`), so every caller must publish with
   `outbox.commit_and_publish`. Taking the room (DSVR priority, staff booking), editing or cancelling any booking, the days /
-  room hours / limits / personal-rehearsal settings and the schedule history are Mini App only too (grid modes and the
+  room hours / limits / personal-rehearsal settings and the schedule history are Mini App only too (the booking form and the
   "Настройки" / "История" admin tabs); the bot keeps just the concerts, the admin band list, the action journal and
   weekly-planning admin screens. Stale buttons and reply-keyboard texts of the removed admin flows are listed in
   `LEGACY_MINI_APP_SCREENS["admin"]` / `REMOVED_ADMIN_TEXTS`: add new removals there, and keep prefixes narrow (`admin:` as a
@@ -150,11 +151,13 @@ write `event.*` to the action journal. Leaving `applications` also closes the ol
 The history shows passed numbers of past concerts plus `PersonalEventHistory`; photos (`history_photos`, shrunk to JPEG by the client,
 sent as data URLs, at most 12 per row) are served at `/webapp/photos/<token>` without the signed header, the random token being the key.
 
-Closing the room (`create_priority_booking`, «Закрыть время» in the grid) never asks the owners: a rehearsal inside the closed time
+Taking the room for the club: in the Mini App a holder of `bookings.priority` selects free time, «Записаться» and picks «Занято клубом
+(стафф)» under «Для кого» (`CLUB` in `app.js`), with a reason; that posts to `/priority`. The grid has no separate mode, so the app
+only takes free time. On the server `create_priority_booking` never asks the owners: a rehearsal inside the closed time
 is cancelled (`preempted`), one that sticks out is shortened to what is left and one around it is split in two (`updated` + a new
 `created` piece). `/priority/preview` returns each row's `outcome` (`cancel|trim|split`, `pieces`) and `notice_template`, the
 message its booker and band members get through `notices.tell` (`closure_notice_text`, keys `closure.*`), with `{reason}` for the
-client to fill in.
+client to fill in (the app does not use the preview now; the API keeps it).
 
 The admin's «История» tab is one journal (`/admin/journal` → `services/journal.py`): schedule-history rows of the groups the viewer may
 read plus, with `audit.view`, the action journal (its `booking.*` rows left out as duplicates), typed `booking|member|band|role|user|

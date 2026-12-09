@@ -5,12 +5,13 @@ const initData = (tg && tg.initData) || "";
 const REFRESH_MS = 30000;
 const LOADING_DELAY_MS = 300; // the top bar appears only when a request takes longer than this
 const TOAST_MS = 3000;
-const ROUTES = ["schedule", "mine", "bands", "admin", "me", "more", "concerts"];
-const NAV_ROUTES = ["schedule", "concerts", "bands", "me", "more"];
-const NAV_ICONS = { schedule: "▦", concerts: "✶", mine: "◷", bands: "♬", me: "◎", more: "⋯" };
+const ROUTES = ["schedule", "mine", "bands", "admin", "me", "concerts"];
+const NAV_ROUTES = ["schedule", "concerts", "bands", "me", "admin"];
+const NAV_ICONS = { schedule: "▦", concerts: "✶", mine: "◷", bands: "♬", me: "◎", admin: "⋯" };
 const TELEGRAM_LANGUAGES = { ru: "ru", en: "en", kk: "kz", kz: "kz" };
 const BOOKABLE_PURPOSES = ["self", "concert"];
 const PERSONAL = "personal";
+const CLUB = "club"; // "Для кого" → the club: staff time through /priority
 const JOIN_PARAM = /^join_([A-Za-z0-9]{1,30})$/;
 
 const state = {
@@ -23,7 +24,6 @@ const state = {
   data: null, // last /schedule payload
   free: new Map(), // date -> Set of "HH:MM" cells that can be booked
   selection: null, // { date, from, to } in minutes; `to` is exclusive
-  takeover: false, // DSVR/admin picks any future time, busy or not, to take the room
   closeSheet: null, // set while a bottom sheet is open
   adminTab: "requests",
   adminQuery: "",
@@ -257,8 +257,8 @@ function renderChrome(route) {
   document.body.dataset.route = route;
   document.getElementById("title").textContent = t("webapp.title", "AITU Music Club");
   const nav = document.getElementById("nav");
-  const active = route === "admin" ? "more" : route === "mine" ? "schedule" : route;
-  const routes = NAV_ROUTES.filter((name) => name !== "more" || canAdmin());
+  const active = route === "mine" ? "schedule" : route;
+  const routes = NAV_ROUTES.filter((name) => name !== "admin" || canAdmin());
   nav.hidden = Boolean(state.me && !state.me.registered);
   nav.style.gridTemplateColumns = `repeat(${routes.length}, minmax(0, 1fr))`;
   nav.setAttribute("aria-label", t("webapp.nav.label"));
@@ -318,7 +318,7 @@ function withinDateHours(data, date, from, to) {
   return !hours || (from >= hours.start_minutes && to <= hours.end_minutes);
 }
 
-// `from`..`to` is the tapped unit: one free cell, or in takeover mode also a whole booking or closed block.
+// `from`..`to` is the tapped unit: one free cell.
 function pickRange(date, from, to) {
   const selection = state.selection;
   if (!selection || selection.date !== date) {
@@ -331,7 +331,7 @@ function pickRange(date, from, to) {
     const spanFrom = Math.min(selection.from, from);
     const spanTo = Math.max(selection.to, to);
     // a booking range may not jump over a busy cell: start over from the tapped one instead
-    state.selection = (state.takeover ? withinDateHours(state.data, date, spanFrom, spanTo) : cellsAreFree(date, spanFrom, spanTo)) ? { date, from: spanFrom, to: spanTo } : { date, from, to };
+    state.selection = cellsAreFree(date, spanFrom, spanTo) ? { date, from: spanFrom, to: spanTo } : { date, from, to };
   }
   applySelection();
 }
@@ -361,11 +361,11 @@ function renderSelectionBar() {
       ` ${minutesToTime(selection.from)}–${minutesToTime(selection.to)} · ${formatMinutes(selection.to - selection.from)}`,
     ]),
     el("button", { className: "btn secondary", type: "button", text: t("webapp.select.clear") }),
-    el("button", { className: "btn", type: "button", text: t(state.takeover ? "webapp.takeover.take" : "webapp.select.book") })
+    el("button", { className: "btn", type: "button", text: t("webapp.select.book") })
   );
   const [clear, book] = bar.querySelectorAll("button");
   clear.addEventListener("click", () => { state.selection = null; applySelection(); });
-  book.addEventListener("click", state.takeover ? openTakeoverForm : openBookingForm);
+  book.addEventListener("click", openBookingForm);
 }
 
 async function renderSchedule(screen, token) {
@@ -374,9 +374,8 @@ async function renderSchedule(screen, token) {
   state.data = data;
   state.free = new Map(Object.entries(data.free_slots).map(([date, times]) => [date, new Set(times)]));
   const selection = state.selection;
-  if (!canTakeOver()) state.takeover = false;
   if (selection && (!withinDateHours(data, selection.date, selection.from, selection.to)
-    || (!state.takeover && !cellsAreFree(selection.date, selection.from, selection.to)))) state.selection = null;
+    || !cellsAreFree(selection.date, selection.from, selection.to))) state.selection = null;
 
   const byStart = new Map();
   const covered = new Set();
@@ -426,7 +425,6 @@ async function renderSchedule(screen, token) {
   const bookable = canBook();
   const step = data.slot_minutes;
   const nowMinutes = timeToMinutes(data.now.slice(11, 16));
-  // In takeover mode any cell that has not started yet can be picked, busy or not.
   const markPickable = (cell, date, from, to) => {
     cell.dataset.date = date;
     cell.dataset.from = String(from);
@@ -447,14 +445,9 @@ async function renderSchedule(screen, token) {
         const block = bookingBlock(item);
         if (cell.rowSpan === 1) block.classList.add("short");
         cell.append(block);
-        if (state.takeover && upcoming(day.date, timeToMinutes(item.start_time))
-          && withinDateHours(data, day.date, timeToMinutes(item.start_time), timeToMinutes(item.end_time))) {
-          markPickable(cell, day.date, timeToMinutes(item.start_time), timeToMinutes(item.end_time));
-        }
       } else if (closedStart.has(key)) {
         const { length, outside } = closedStart.get(key);
         cell.rowSpan = length;
-        if (!outside && state.takeover && upcoming(day.date, minute)) markPickable(cell, day.date, minute, minute + length * step);
         cell.append(el("div", { className: outside ? "closed off" : "closed" }, [
           el("div", { className: "closed-label" }, [
             el("div", { className: "closed-title", text: t(outside ? "webapp.room_unavailable" : "webapp.day_busy") }),
@@ -463,32 +456,30 @@ async function renderSchedule(screen, token) {
         ]));
       } else {
         const isFree = state.free.has(day.date) && state.free.get(day.date).has(time);
-        if (state.takeover) {
-          if (upcoming(day.date, minute)) markPickable(cell, day.date, minute, minute + step);
-        } else if (isFree && bookable) {
+        if (isFree && bookable) {
           cell.className = "free";
           markPickable(cell, day.date, minute, minute + step);
         }
         cell.append(el("span", { className: "empty" })); // an empty cell is free time: no word in it
-        if (!isFree && !(state.takeover && upcoming(day.date, minute))) { cell.classList.add("off"); cell.dataset.off = upcoming(day.date, minute) ? "closed" : "past"; }
+        if (!isFree) { cell.classList.add("off"); cell.dataset.off = upcoming(day.date, minute) ? "closed" : "past"; }
       }
       row.append(cell);
     }
     rows.push(row);
   }
 
-  const table = el("table", { className: `schedule${state.takeover ? " takeover" : ""}` }, rows);
+  const table = el("table", { className: "schedule" }, rows);
   table.addEventListener("click", (event) => {
     const off = event.target.closest("td.off, .closed.off");
-    if (off && !state.takeover) { toast(off.dataset.off === "past" ? tx("Это время уже прошло") : tx("В это время зал не работает")); return; }
+    if (off) { toast(off.dataset.off === "past" ? tx("Это время уже прошло") : tx("В это время зал не работает")); return; }
     const cell = event.target.closest("td[data-from]");
     if (cell) pickRange(cell.dataset.date, Number(cell.dataset.from), Number(cell.dataset.to));
   });
   const previous = screen.querySelector(".grid-wrap");
   const wrap = el("div", { className: "grid-wrap" }, [table]);
-  const hintKey = state.takeover ? "webapp.takeover.hint" : bookable ? "webapp.select.hint" : "webapp.select.hint_readonly";
+  const hintKey = bookable ? "webapp.select.hint" : "webapp.select.hint_readonly";
   const hint = el("div", { className: "notice hint", text: t(hintKey) });
-  screen.replaceChildren(...[...noticeCards(notices), pendingCard(), dressBanner(dressDay), myStrip(data), ...(canTakeOver() ? [takeoverToggle()] : []), hint, scheduleLegend(data), wrap].filter(Boolean));
+  screen.replaceChildren(...[...noticeCards(notices), pendingCard(), dressBanner(dressDay), myStrip(data), hint, scheduleLegend(data), wrap].filter(Boolean));
   if (previous) {
     wrap.scrollLeft = previous.scrollLeft;
     wrap.scrollTop = previous.scrollTop;
@@ -512,34 +503,13 @@ function bookingBlock(item) {
   ]);
   block.dataset.id = String(item.id);
   if (item.is_mine) block.classList.add("mine");
-  // In takeover mode the tap belongs to the cell (it selects the whole booking), not to the card.
-  block.addEventListener("click", () => { if (!state.takeover) openBookingCard(item); });
+  block.addEventListener("click", () => openBookingCard(item));
   return block;
 }
 
-/* ---------- takeover (DSVR / admin) ---------- */
-
+// DSVR / admin: may take the room for the club ("Для кого" → the club) — /priority.
 function canTakeOver() {
   return Boolean(canBook() && can("bookings.priority"));
-}
-
-function takeoverToggle() {
-  const toggle = el("button", {
-    className: `btn takeover-toggle${state.takeover ? "" : " secondary"}`,
-    type: "button",
-    text: t(state.takeover ? "webapp.takeover.off" : "webapp.takeover.on"),
-  });
-  toggle.addEventListener("click", () => {
-    state.takeover = !state.takeover;
-    state.selection = null;
-    render();
-  });
-  return toggle;
-}
-
-function affectedLine(row) {
-  const who = row.responsible_name ? `${ownerLabel(row)} (${t("webapp.responsible_short")}: ${row.responsible_name})` : ownerLabel(row);
-  return `${row.start_time.slice(0, 5)}–${row.end_time.slice(0, 5)} · ${who} · ${row.song_title || t("webapp.song_missing")}`;
 }
 
 function detailRow(label, value) {
@@ -780,6 +750,7 @@ async function openBookingForm() {
 
   const choices = options.bands.map((band) => el("option", { value: String(band.id), text: band.name }));
   if (options.personal_enabled) choices.push(el("option", { value: PERSONAL, text: t("webapp.form.personal") }));
+  if (canTakeOver()) choices.push(el("option", { value: CLUB, text: tx("Занято клубом (стафф)") }));
   const summary = el("div", { className: "summary", text: `${weekdayLabel(selection.date)} ${shortDate(selection.date)} · ${minutesToTime(selection.from)}–${minutesToTime(selection.to)} · ${formatMinutes(selection.to - selection.from)}` });
   const close = el("button", { className: "btn secondary", type: "button", text: t("webapp.card.close") });
   close.addEventListener("click", closeSheet);
@@ -799,15 +770,27 @@ async function openBookingForm() {
   const cancel = el("button", { className: "btn secondary", type: "button", text: t("webapp.form.cancel") });
   cancel.addEventListener("click", closeSheet);
   const purposeField = el("label", {}, [t("webapp.form.purpose"), purpose]);
+  const songField = el("label", {}, [t("webapp.form.song"), song]);
+  const chips = songChips(song, who);
+  const reason = input({ type: "text", maxlength: "150", id: "club-reason", placeholder: tx("Например, мастер-класс") });
+  const presets = el("div", { className: "chips" }, [tx("Мероприятие клуба"), tx("Уборка"), tx("Ремонт"), tx("Занятие")].map((text) =>
+    button(text, () => { reason.value = text; }, "chip")));
+  const clubFields = el("div", { className: "club-fields" }, [field(tx("Причина — её увидят в сетке"), reason), presets]);
+  const show = (node, visible) => { node.hidden = !visible; node.style.display = visible ? "" : "none"; };
 
   async function refreshLimits() {
     const personal = who.value === PERSONAL;
-    purposeField.hidden = personal;
+    const club = who.value === CLUB;
+    show(purposeField, !personal && !club);
+    show(songField, !club);
+    show(chips, !club);
+    show(whoHint, !club);
+    show(clubFields, club);
     limits.textContent = "";
     limits.className = "limits";
     submit.disabled = false;
-    submit.textContent = t("webapp.form.submit");
-    if (personal) return;
+    submit.textContent = club ? tx("Занять время") : t("webapp.form.submit");
+    if (personal || club) return;
     const bandId = who.value;
     try {
       const status = await api(`/limits?band_id=${encodeURIComponent(bandId)}&date=${selection.date}`);
@@ -823,8 +806,9 @@ async function openBookingForm() {
     el("label", {}, [t("webapp.form.who"), who]),
     whoHint,
     purposeField,
-    el("label", {}, [t("webapp.form.song"), song]),
-    songChips(song, who),
+    songField,
+    chips,
+    clubFields,
     limits,
     error,
     el("div", { className: "actions" }, [submit, cancel]),
@@ -832,10 +816,18 @@ async function openBookingForm() {
   form.addEventListener("submit", async (event) => {
     event.preventDefault();
     const personal = who.value === PERSONAL;
+    const club = who.value === CLUB;
+    const title = reason.value.trim();
+    if (club && !title) { error.textContent = tx("Укажите причину."); return; }
     submit.disabled = true;
     error.textContent = "";
     try {
-      await api("/bookings", {
+      if (club) {
+        await api("/priority", {
+          method: "POST",
+          body: { booking_date: selection.date, start_time: minutesToTime(selection.from), end_time: minutesToTime(selection.to), title },
+        });
+      } else await api("/bookings", {
         method: "POST",
         body: {
           band_id: personal ? null : Number(who.value),
@@ -857,7 +849,7 @@ async function openBookingForm() {
     state.selection = null;
     closeSheet();
     haptic("success");
-    toast(t("webapp.booked"));
+    toast(club ? tx("Время занято для клуба") : t("webapp.booked"));
     render();
   });
   openSheet([form]);
@@ -2191,7 +2183,9 @@ function concertCard(title, iso, details, status) {
   ]);
 }
 
-const HELP_SHOTS = {book: "/webapp/static/help/book.jpg", limit: "/webapp/static/help/limit.jpg", mine: "/webapp/static/help/mine.jpg", contact: "/webapp/static/help/contact.jpg", bands: "/webapp/static/help/bands.jpg", concerts: "/webapp/static/help/concerts.jpg", history: "/webapp/static/help/history.jpg", notify: "/webapp/static/help/notify.jpg"};
+// Screens of the app in each language (made with a demo club; the frame comes from .help-shot).
+const HELP_SHOTS = ["book", "limit", "mine", "contact", "bands", "concerts", "history", "notify"];
+const helpShot = (key) => (HELP_SHOTS.includes(key) ? `/webapp/static/help/${appLanguage()}/${key}.jpg` : null);
 
 /* ---------- helpers the mockup's test server provided ---------- */
 
@@ -2250,12 +2244,6 @@ function dayHeader(day, data) {
   const chip = closure ? el("span", { className: "hours-chip closed-chip", text: tx("Закрыто") })
     : hours ? el("span", { className: "hours-chip", text: `${minutesToTime(hours.start_minutes)}–${minutesToTime(hours.end_minutes)}` })
       : null;
-  if (state.takeover) {
-    const pick = el("button", { type: "button", className: "day-btn" }, [name, chip, closure ? null : el("span", { className: "day-edit", text: tx("весь день") })]);
-    pick.addEventListener("click", () => selectWholeDay(day.date, data));
-    th.append(pick);
-    return th;
-  }
   if (!admin && !special) {
     th.append(...[name, chip].filter(Boolean));
     return th;
@@ -2265,22 +2253,6 @@ function dayHeader(day, data) {
   open.addEventListener("click", () => openDayInfo(day.date, data));
   th.append(open);
   return th;
-}
-
-function selectWholeDay(date, data) {
-  if (data.day_closures.some((item) => item.date === date)) {
-    toast(tx("Этот день уже закрыт целиком"));
-    return;
-  }
-  const hours = data.date_hours[date] || { start_minutes: data.window_start_minutes, end_minutes: data.window_end_minutes };
-  let from = hours.start_minutes;
-  if (date === data.today) {
-    const now = timeToMinutes(data.now.slice(11, 16));
-    from = Math.max(from, Math.ceil(now / data.slot_minutes) * data.slot_minutes);
-  }
-  if (from >= hours.end_minutes) return;
-  state.selection = { date, from, to: hours.end_minutes };
-  applySelection();
 }
 
 function scheduleLegend() {
@@ -2351,79 +2323,6 @@ function myStrip(data) {
     el("div", { className: "my-strip-head" }, [el("span", { text: tx("Мои репетиции") }), el("a", { href: "#/mine", text: tx("Списком ›") })]),
     el("div", { className: "my-chips" }, chips),
   ]);
-}
-
-/* ---------- admin: close time right in the grid ---------- */
-
-async function openTakeoverForm() {
-  const selection = state.selection;
-  if (!selection) return;
-  const query = new URLSearchParams({ booking_date: selection.date, start_time: minutesToTime(selection.from), end_time: minutesToTime(selection.to) });
-  let affected;
-  try {
-    affected = (await api(`/priority/preview?${query}`)).bookings;
-  } catch (failure) {
-    toast(sessionAwareMessage(failure, "webapp.takeover.error"), true);
-    return;
-  }
-  const when = `${weekdayLabel(selection.date)} ${shortDate(selection.date)} · ${minutesToTime(selection.from)}–${minutesToTime(selection.to)}`;
-  const reason = input({ type: "text", maxlength: "150", id: "close-reason", placeholder: tx("Например, мастер-класс") });
-  const presets = el("div", { className: "chips" }, [tx("Мероприятие клуба"), tx("Уборка"), tx("Ремонт"), tx("Занятие")].map((text) =>
-    button(text, () => { reason.value = text; update(); }, "chip")));
-  const preview = el("div", { className: "bot-message preview" });
-  const error = el("div", { className: "form-error" });
-  const submit = el("button", { className: "btn", type: "submit" });
-  const outcome = (row) => (row.outcome.kind === "cancel" ? tx("отменится") : tx("останется {0}", row.outcome.pieces.map((p) => `${p.from}–${p.to}`).join(tx(" и "))));
-  function update() {
-    const why = reason.value.trim() || tx("(причина)");
-    submit.textContent = affected.length ? tx("Закрыть и уведомить · {0}", plural(affected.length, "репетиция", "репетиции", "репетиций")) : tx("Закрыть время");
-    if (!affected.length) { preview.hidden = true; return; }
-    const row = affected[0];
-    preview.replaceChildren(
-      el("div", { className: "bot-from", text: tx("Владельцам придёт в Telegram{0}", affected.length > 1 ? tx(" · {0} сообщения, вот первое", affected.length) : "") }),
-      el("div", { className: "bot-text", text: row.notice_template.replace("{reason}", () => why) }), // the server's own text
-    );
-  }
-  reason.addEventListener("input", update);
-  update();
-  const impact = affected.length
-    ? el("div", { className: "affected" }, [
-      el("div", { className: "affected-title", text: tx("Затронет репетиции") }),
-      ...affected.map((row) => el("div", { className: "affected-row" }, [
-        el("div", {}, [el("strong", { text: row.song_title || t("webapp.song_missing") }), el("span", { className: "meta", text: ` · ${ownerLabel(row)}` })]),
-        el("div", { className: `affected-outcome ${row.outcome.kind}` }, [`${row.start_time.slice(0, 5)}–${row.end_time.slice(0, 5)} → `, el("strong", { text: outcome(row) })]),
-      ])),
-    ])
-    : el("div", { className: "notice", text: tx("Время свободно, никого не затронет.") });
-  const form = el("form", { className: "form close-form" }, [
-    el("h2", { text: tx("Закрыть время") }),
-    el("div", { className: "summary", text: when }),
-    impact,
-    field(tx("Причина — её увидят в сетке и в сообщении"), reason),
-    presets,
-    preview,
-    error,
-    sheetActions(submit, closeButton(t("webapp.form.cancel"))),
-  ]);
-  form.addEventListener("submit", async (event) => {
-    event.preventDefault();
-    const title = reason.value.trim();
-    if (!title) { error.textContent = tx("Укажите причину."); return; }
-    submit.disabled = true;
-    try {
-      await api("/priority", { method: "POST", body: { booking_date: selection.date, start_time: minutesToTime(selection.from), end_time: minutesToTime(selection.to), title } });
-    } catch (failure) {
-      submit.disabled = false;
-      error.textContent = sessionAwareMessage(failure, "webapp.takeover.error");
-      return;
-    }
-    state.selection = null;
-    state.takeover = false;
-    closeSheet();
-    toast(affected.length ? tx("Время закрыто, сообщения отправлены") : tx("Время закрыто"));
-    render();
-  });
-  openSheet([form]);
 }
 
 /* ---------- bands: a short list, a full screen per band ---------- */
@@ -2503,7 +2402,7 @@ function bandDetail(band) {
       el("div", { className: "band-stats" }, [
         stat(String(band.members.length), plural(band.members.length, "участник", "участника", "участников").split(" ")[1]),
         stat(next ? `${weekdayLabel(next.booking_date)} ${next.start_time.slice(0, 5)}` : "—", tx("следующая")),
-        stat(left > 0 ? formatMinutes(left) : "0", left > 0 ? tx("лимита из {0}", formatMinutes(band.weekly_limit_minutes)) : tx("лимит исчерпан")),
+        stat(formatMinutes(band.weekly_limit_minutes), band.week_used_minutes <= 0 ? tx("лимит на неделю") : left > 0 ? tx("на неделю · осталось {0}", formatMinutes(left)) : tx("на неделю · всё занято")),
       ]),
       el("div", { className: "band-actions" }, actions),
     ]),
@@ -2564,6 +2463,7 @@ function songChips(song, who) {
   const box = el("div", { className: "chips song-chips" });
   const mark = () => box.querySelectorAll(".chip").forEach((chip) => chip.classList.toggle("on", chip.dataset.title === song.value.trim()));
   async function load() {
+    if (who.value === CLUB) { box.replaceChildren(); return; }
     const personal = who.value === PERSONAL;
     const { songs } = await api(`/recent-songs?${personal ? "personal=1" : `band_id=${encodeURIComponent(who.value)}`}`);
     box.replaceChildren(...songs.map((item) => {
@@ -3325,20 +3225,6 @@ async function renderConcerts(screen, token) {
   screen.replaceChildren(el("h2", { className: "screen-heading", text: tx("Концерты клуба") }), subnav, ...body.filter(Boolean));
 }
 
-function renderMore(screen) {
-  document.getElementById("meta").textContent = "";
-  if (!canAdmin()) {
-    screen.replaceChildren(notice(t("webapp.open_in_telegram")));
-    return;
-  }
-  const buttons = adminTabs().map((tab) => {
-    const link = el("a", { className: "more-link", href: "#/admin", text: t(`webapp.admin.tab.${tab}`) });
-    link.addEventListener("click", () => { state.adminTab = tab; });
-    return link;
-  });
-  screen.replaceChildren(el("h2", { className: "screen-heading", text: t("webapp.nav.admin") }), el("div", { className: "card more-card" }, buttons));
-}
-
 /* ---------- profile: name and study group ---------- */
 
 function profileNameCard(me) {
@@ -3515,7 +3401,7 @@ const NAV_SVG = {
   concerts: '<path d="M2.5 4h19M2.5 20.5h19"/><path d="M4 4h6.5c-.2 4.2-1.5 7.4-4 9.3 1.3 2 2 4.4 2.2 7.2H4z"/><path d="M20 4h-6.5c.2 4.2 1.5 7.4 4 9.3-1.3 2-2 4.4-2.2 7.2H20z"/>',
   bands: '<circle cx="9" cy="8" r="3.2"/><path d="M3 19.5c.6-3.3 3-5.2 6-5.2s5.4 1.9 6 5.2"/><path d="M15.5 5.2a3 3 0 0 1 0 5.6M17.5 14.6c1.8.7 3 2.4 3.5 4.9"/>',
   me: '<circle cx="12" cy="8.5" r="3.7"/><path d="M4.5 20c1-3.8 4-5.8 7.5-5.8s6.5 2 7.5 5.8"/>',
-  more: '<path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/>',
+  admin: '<path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/>',
   mine: '<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/>',
 };
 
@@ -3784,7 +3670,6 @@ function openDressForm(concert) {
 
 function scheduleLegendNew(data) {
   const hasSpecial = Object.keys(data.date_hours).length || data.day_closures.length;
-  if (state.takeover) return null;
   return el("div", { className: "legend" }, [
     el("span", { className: "legend-item" }, [el("span", { className: "swatch mine-swatch" }), tx("ваши")]),
     el("span", { className: "legend-item" }, [el("span", { className: "swatch off-swatch" }), tx("нельзя забронировать")]),
@@ -4092,7 +3977,7 @@ const HELP = [
 function renderHelp(screen) {
   document.getElementById("meta").textContent = "";
   const sections = HELP.map(([key, title, steps], index) => {
-    const shot = typeof HELP_SHOTS !== "undefined" && HELP_SHOTS[key];
+    const shot = helpShot(key);
     const node = el("details", { className: "card help-item" }, [
       el("summary", { text: tx(title) }),
       el("ol", {}, steps.map((text) => el("li", { text: tx(text) }))),
@@ -4109,7 +3994,7 @@ function renderHelp(screen) {
     el("section", { className: "card help-ask" }, [
       el("strong", { text: tx("Не нашёл ответа?") }),
       el("p", { className: "meta", text: tx("Напишите админу клуба — ответит в Telegram.") }),
-      sheetActions(button(tx("Написать админу"), () => openTelegramUser("daniyar_o"))),
+      state.me && state.me.admin_contact ? sheetActions(button(tx("Написать админу"), () => openTelegramUser(state.me.admin_contact))) : null,
     ]),
   );
 }
@@ -4226,7 +4111,6 @@ async function waitFor(selector, timeout = 2500) {
 
 async function go(hash) {
   closeSheet();
-  state.takeover = false;
   state.selection = null;
   renderSelectionBar();
   if (location.hash !== hash) {
@@ -4261,7 +4145,6 @@ async function render() {
     else if (route === "mine") await renderMine(screen, token);
     else if (route === "bands") await renderBands(screen, token);
     else if (route === "admin") await renderAdmin(screen, token);
-    else if (route === "more") renderMore(screen);
     else if (route === "concerts") await renderConcerts(screen, token);
     else await renderSchedule(screen, token);
   } catch (error) {
@@ -4299,7 +4182,6 @@ async function main() {
   }
   if (ADMIN_TABS.includes(query.get("tab"))) state.adminTab = query.get("tab");
   if (query.get("view") === "actions" && state.me && canAnywhere("audit.view")) state.historyView = "actions";
-  if (query.get("mode") === "takeover" && canTakeOver()) state.takeover = true; // the DSVR button of the bot
   if (joinMatch) location.hash = "#/bands";
   else if (ROUTES.includes(query.get("screen")) && !ROUTES.includes(location.hash.replace(/^#\/?/, "").split("/")[0])) {
     location.hash = `#/${query.get("screen")}`; // Telegram fills the hash with its own launch data, so only a route counts
