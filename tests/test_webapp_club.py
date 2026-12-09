@@ -137,7 +137,8 @@ async def test_an_invite_link_shows_the_band_its_leader_and_members(client, sess
         "code": band.invite_code,
         "band": "Синий аккорд",
         "from": "Аружан Сейтова",
-        "members": "5 участников: Аружан, Тимур, Алия и ещё 2",
+        "member_count": 5,
+        "member_names": ["Аружан", "Тимур", "Алия"],
     }
     missing = await client.get("/webapp/api/invites/NOPE1234", headers=tg(555010))
     assert missing.status_code == 404 and missing.json()["code"] == "invite_not_found"

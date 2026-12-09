@@ -480,7 +480,7 @@ async function renderSchedule(screen, token) {
   const table = el("table", { className: `schedule${state.takeover ? " takeover" : ""}` }, rows);
   table.addEventListener("click", (event) => {
     const off = event.target.closest("td.off, .closed.off");
-    if (off && !state.takeover) { toast(off.dataset.off === "past" ? "Это время уже прошло" : "В это время зал не работает"); return; }
+    if (off && !state.takeover) { toast(off.dataset.off === "past" ? tx("Это время уже прошло") : tx("В это время зал не работает")); return; }
     const cell = event.target.closest("td[data-from]");
     if (cell) pickRange(cell.dataset.date, Number(cell.dataset.from), Number(cell.dataset.to));
   });
@@ -556,7 +556,7 @@ function openBookingCard(item) {
     write.addEventListener("click", () => openTelegramUser(item.responsible_username));
     actions.push(write);
   } else if (item.contact_alt && !item.is_mine) {
-    actions.push(button(`Написать: ${item.contact_alt.name.split(" ")[0]}`, () => openTelegramUser(item.contact_alt.username)));
+    actions.push(button(tx("Написать: {0}", item.contact_alt.name.split(" ")[0]), () => openTelegramUser(item.contact_alt.username)));
   }
   if (item.can_manage) {
     const edit = el("button", { className: "btn", type: "button", text: t("webapp.mine.edit") });
@@ -970,7 +970,7 @@ async function renderMine(screen, token) {
     ]);
   });
   const divider = requestCards.length && cards.length ? [el("div", { className: "section-title", text: t("webapp.mine.bookings") })] : [];
-  screen.replaceChildren(el("a", { className: "back-link", href: "#/schedule", text: "‹ Расписание" }), ...partialNotice, ...requestCards, ...divider, ...cards);
+  screen.replaceChildren(el("a", { className: "back-link", href: "#/schedule", text: tx("‹ Расписание") }), ...partialNotice, ...requestCards, ...divider, ...cards);
 }
 
 async function openEditForm(item) {
@@ -1036,13 +1036,13 @@ async function openEditForm(item) {
     input.addEventListener("change", () => { ownerChoice = key; refreshOwners(); });
     return { option, key, input, extra, row };
   });
-  const ownerSearch = ownerInputs.length > 6 ? el("input", { type: "search", className: "owner-search", placeholder: `Найти среди ${ownerInputs.length}`, autocomplete: "off" }) : null;
+  const ownerSearch = ownerInputs.length > 6 ? el("input", { type: "search", className: "owner-search", placeholder: tx("Найти среди {0}", ownerInputs.length), autocomplete: "off" }) : null;
   if (ownerSearch) ownerSearch.addEventListener("input", () => {
     const q = ownerSearch.value.trim().toLowerCase();
     for (const entry of ownerInputs) entry.row.hidden = Boolean(q) && entry.key !== currentKey && !entry.option.label.toLowerCase().includes(q);
   });
   const ownerField = el("fieldset", { className: "owner-field" }, [
-    el("legend", { text: "Для кого" }),
+    el("legend", { text: tx("Для кого") }),
     ownerSearch,
     el("div", { className: `owner-list${ownerInputs.length > 6 ? " long" : ""}` }, ownerInputs.map((entry) => entry.row)),
     ownerNote,
@@ -1053,13 +1053,13 @@ async function openEditForm(item) {
     for (const { option, key, input, extra, row } of ownerInputs) {
       let text = "";
       let blocked = false;
-      if (key === currentKey) text = "сейчас";
+      if (key === currentKey) text = tx("сейчас");
       else if (option.limit_minutes) {
         const left = option.limit_minutes - option.used_minutes;
         blocked = left < minutes;
-        text = left <= 0 ? `лимит недели исчерпан · ${formatMinutes(option.limit_minutes)} из ${formatMinutes(option.limit_minutes)}`
-          : blocked ? `не хватает лимита · осталось ${formatMinutes(left)}`
-            : `осталось ${formatMinutes(left)} из ${formatMinutes(option.limit_minutes)} на неделе`;
+        text = left <= 0 ? tx("лимит недели исчерпан · {0} из {1}", formatMinutes(option.limit_minutes), formatMinutes(option.limit_minutes))
+          : blocked ? tx("не хватает лимита · осталось {0}", formatMinutes(left))
+            : tx("осталось {0} из {1} на неделе", formatMinutes(left), formatMinutes(option.limit_minutes));
       }
       input.disabled = blocked;
       row.classList.toggle("blocked", blocked);
@@ -1072,9 +1072,9 @@ async function openEditForm(item) {
     const from = ownerInputs.find((entry) => entry.key === currentKey);
     const time = formatMinutes(minutes);
     if (ownerChoice === currentKey) ownerNote.textContent = "";
-    else if (ownerChoice === PERSONAL) ownerNote.textContent = `Бронь станет твоей личной репетицией. Коллективу «${from.option.label}» вернётся ${time} лимита, его участникам придёт сообщение.`;
-    else if (currentKey === PERSONAL) ownerNote.textContent = `Бронь перейдёт коллективу «${target.option.label}»: ${time} спишется с его недельного лимита. Участникам придёт сообщение.`;
-    else ownerNote.textContent = `Бронь перейдёт коллективу «${target.option.label}»: ${time} спишется с его лимита и вернётся коллективу «${from.option.label}». Участникам обоих придёт сообщение.`;
+    else if (ownerChoice === PERSONAL) ownerNote.textContent = tx("Бронь станет твоей личной репетицией. Коллективу «{0}» вернётся {1} лимита, его участникам придёт сообщение.", from.option.label, time);
+    else if (currentKey === PERSONAL) ownerNote.textContent = tx("Бронь перейдёт коллективу «{0}»: {1} спишется с его недельного лимита. Участникам придёт сообщение.", target.option.label, time);
+    else ownerNote.textContent = tx("Бронь перейдёт коллективу «{0}»: {1} спишется с его лимита и вернётся коллективу «{2}». Участникам обоих придёт сообщение.", target.option.label, time, from.option.label);
   }
 
   let length = ownTo - ownFrom; // the length the user wants; kept while the start and the day change
@@ -1494,7 +1494,7 @@ function openPersonSheet(person) {
     write.addEventListener("click", () => openTelegramUser(person.telegram_username));
     buttons.push(write);
   }
-  if (canAdmin()) buttons.push(button("Действия в журнале", () => openJournalFor(person), "btn secondary journal-for"));
+  if (canAdmin()) buttons.push(button(tx("Действия в журнале"), () => openJournalFor(person), "btn secondary journal-for"));
   const close = el("button", { className: "btn secondary", type: "button", text: t("webapp.card.close") });
   close.addEventListener("click", closeSheet);
   buttons.push(close);
@@ -2146,7 +2146,7 @@ function renderProfile(screen) {
   cards.push(el("div", { className: "card" }, [
     el("h2", { text: t("webapp.profile.title") }),
     ...rows.map(([label, value]) => el("div", { className: "row" }, [el("span", { text: label }), el("span", { text: value })])),
-    me.registered ? button(L("Изменить", "Edit", "Өзгерту"), () => openProfileForm(me), "btn secondary profile-edit") : null,
+    me.registered ? button(tx("Изменить"), () => openProfileForm(me), "btn secondary profile-edit") : null,
   ]));
   cards.push(languageCard());
   const warn = profileNameCard(me);
@@ -2197,11 +2197,19 @@ const HELP_SHOTS = {book: "/webapp/static/help/book.jpg", limit: "/webapp/static
 
 // A full name: at least two words, each starting with a capital letter (Kazakh letters included).
 const isFullName = (name) => /^\p{Lu}[\p{Ll}'’-]+(\s\p{Lu}[\p{Ll}'’-]+)+$/u.test(name);
-const fmtMin = (m) => (m % 60 ? (m >= 60 ? `${Math.floor(m / 60)} ч ${m % 60} мин` : `${m} мин`) : `${m / 60} ч`);
+const fmtMin = (m) => (m % 60 ? (m >= 60 ? tx("{0} ч {1} мин", Math.floor(m / 60), m % 60) : tx("{0} мин", m)) : tx("{0} ч", m / 60));
 
 /* ---------- small helpers ---------- */
 
 function plural(n, one, few, many) {
+  if (appLanguage() !== "ru") {
+    // webapp.tx.<one|few|many>: "member|members" in English, one form in Kazakh
+    const forms = state.strings[`webapp.tx.${one}|${few}|${many}`];
+    if (forms) {
+      const [single, several = single] = forms.split("|");
+      return `${n} ${n === 1 ? single : several}`;
+    }
+  }
   const mod10 = n % 10, mod100 = n % 100;
   const word = mod10 === 1 && mod100 !== 11 ? one : mod10 >= 2 && mod10 <= 4 && (mod100 < 12 || mod100 > 14) ? few : many;
   return `${n} ${word}`;
@@ -2239,11 +2247,11 @@ function dayHeader(day, data) {
   const th = el("th", { className: [day.date === data.today ? "today" : "", special ? "special" : ""].filter(Boolean).join(" ") });
   th.dataset.date = day.date;
   const name = el("span", { className: "day-name" }, [t(`webapp.weekday.${day.weekday}`), " ", shortDate(day.date)]);
-  const chip = closure ? el("span", { className: "hours-chip closed-chip", text: "Закрыто" })
+  const chip = closure ? el("span", { className: "hours-chip closed-chip", text: tx("Закрыто") })
     : hours ? el("span", { className: "hours-chip", text: `${minutesToTime(hours.start_minutes)}–${minutesToTime(hours.end_minutes)}` })
       : null;
   if (state.takeover) {
-    const pick = el("button", { type: "button", className: "day-btn" }, [name, chip, closure ? null : el("span", { className: "day-edit", text: "весь день" })]);
+    const pick = el("button", { type: "button", className: "day-btn" }, [name, chip, closure ? null : el("span", { className: "day-edit", text: tx("весь день") })]);
     pick.addEventListener("click", () => selectWholeDay(day.date, data));
     th.append(pick);
     return th;
@@ -2253,7 +2261,7 @@ function dayHeader(day, data) {
     return th;
   }
   const open = el("button", { type: "button", className: "day-btn" }, [name, chip]);
-  open.setAttribute("aria-label", `${weekdayLabel(day.date)} ${shortDate(day.date)}: часы работы зала`);
+  open.setAttribute("aria-label", tx("{0} {1}: часы работы зала", weekdayLabel(day.date), shortDate(day.date)));
   open.addEventListener("click", () => openDayInfo(day.date, data));
   th.append(open);
   return th;
@@ -2261,7 +2269,7 @@ function dayHeader(day, data) {
 
 function selectWholeDay(date, data) {
   if (data.day_closures.some((item) => item.date === date)) {
-    toast("Этот день уже закрыт целиком");
+    toast(tx("Этот день уже закрыт целиком"));
     return;
   }
   const hours = data.date_hours[date] || { start_minutes: data.window_start_minutes, end_minutes: data.window_end_minutes };
@@ -2283,15 +2291,15 @@ function openDayInfo(date, data) {
   const hours = data.date_hours[date];
   const closure = data.day_closures.find((item) => item.date === date);
   const actions = [];
-  if (can("settings.manage")) actions.push(button("Изменить часы дня", () => openDayHoursFromGrid(date), "btn secondary"));
-  actions.push(button("Понятно", closeSheet));
+  if (can("settings.manage")) actions.push(button(tx("Изменить часы дня"), () => openDayHoursFromGrid(date), "btn secondary"));
+  actions.push(button(tx("Понятно"), closeSheet));
   openSheet([
     el("h2", { text: `${weekdayLabel(date)} ${shortDate(date)}` }),
-    closure ? detailRow("Зал", "закрыт весь день")
-      : detailRow(hours ? "Зал открыт" : "Часы", `${minutesToTime(hours ? hours.start_minutes : data.window_start_minutes)}–${minutesToTime(hours ? hours.end_minutes : data.window_end_minutes)}`),
-    closure ? detailRow("Причина", closure.occupied_by) : null,
-    hours || closure ? detailRow("Обычно", `${minutesToTime(data.window_start_minutes)}–${minutesToTime(data.window_end_minutes)}`) : null,
-    can("settings.manage") ? el("div", { className: "summary sheet-note", text: "Закрыть отдельные часы проще прямо в сетке: «Закрыть время» над таблицей." }) : null,
+    closure ? detailRow(tx("Зал"), tx("закрыт весь день"))
+      : detailRow(hours ? tx("Зал открыт") : tx("Часы"), `${minutesToTime(hours ? hours.start_minutes : data.window_start_minutes)}–${minutesToTime(hours ? hours.end_minutes : data.window_end_minutes)}`),
+    closure ? detailRow(tx("Причина"), closure.occupied_by) : null,
+    hours || closure ? detailRow(tx("Обычно"), `${minutesToTime(data.window_start_minutes)}–${minutesToTime(data.window_end_minutes)}`) : null,
+    can("settings.manage") ? el("div", { className: "summary sheet-note", text: tx("Закрыть отдельные часы проще прямо в сетке: «Закрыть время» над таблицей.") }) : null,
     sheetActions(...actions),
   ]);
 }
@@ -2306,12 +2314,12 @@ async function openDayHoursFromGrid(date) {
 
 function noticeCards(notices) {
   return notices.map((item) => {
-    const ok = button("Понятно", async () => {
+    const ok = button(tx("Понятно"), async () => {
       await api(`/notices/${item.id}`, { method: "DELETE" });
       render();
     }, "btn secondary small");
     return el("div", { className: "bot-message", role: "status" }, [
-      el("div", { className: "bot-from", text: "Сообщение от бота" }),
+      el("div", { className: "bot-from", text: tx("Сообщение от бота") }),
       el("div", { className: "bot-text", text: item.text }),
       ok,
     ]);
@@ -2326,7 +2334,7 @@ function myStrip(data) {
   const chips = mine.map((item) => {
     const chip = el("button", { type: "button", className: "my-chip" }, [
       el("strong", { text: `${weekdayLabel(item.booking_date)} ${item.start_time.slice(0, 5)}` }),
-      el("span", { text: ownerLabel(item).replace(`${t("webapp.label.personal")} | `, "Лично · ") }),
+      el("span", { text: ownerLabel(item).replace(`${t("webapp.label.personal")} | `, tx("Лично · ")) }),
     ]);
     chip.addEventListener("click", () => {
       const block = document.querySelector(`.event[data-id="${item.id}"]`);
@@ -2340,7 +2348,7 @@ function myStrip(data) {
     return chip;
   });
   return el("section", { className: "my-strip" }, [
-    el("div", { className: "my-strip-head" }, [el("span", { text: L("Мои репетиции", "My rehearsals", "Менің репетицияларым") }), el("a", { href: "#/mine", text: L("Списком ›", "As a list ›", "Тізіммен ›") })]),
+    el("div", { className: "my-strip-head" }, [el("span", { text: tx("Мои репетиции") }), el("a", { href: "#/mine", text: tx("Списком ›") })]),
     el("div", { className: "my-chips" }, chips),
   ]);
 }
@@ -2359,20 +2367,20 @@ async function openTakeoverForm() {
     return;
   }
   const when = `${weekdayLabel(selection.date)} ${shortDate(selection.date)} · ${minutesToTime(selection.from)}–${minutesToTime(selection.to)}`;
-  const reason = input({ type: "text", maxlength: "150", id: "close-reason", placeholder: "Например, мастер-класс" });
-  const presets = el("div", { className: "chips" }, ["Мероприятие клуба", "Уборка", "Ремонт", "Занятие"].map((text) =>
+  const reason = input({ type: "text", maxlength: "150", id: "close-reason", placeholder: tx("Например, мастер-класс") });
+  const presets = el("div", { className: "chips" }, [tx("Мероприятие клуба"), tx("Уборка"), tx("Ремонт"), tx("Занятие")].map((text) =>
     button(text, () => { reason.value = text; update(); }, "chip")));
   const preview = el("div", { className: "bot-message preview" });
   const error = el("div", { className: "form-error" });
   const submit = el("button", { className: "btn", type: "submit" });
-  const outcome = (row) => (row.outcome.kind === "cancel" ? "отменится" : `останется ${row.outcome.pieces.map((p) => `${p.from}–${p.to}`).join(" и ")}`);
+  const outcome = (row) => (row.outcome.kind === "cancel" ? tx("отменится") : tx("останется {0}", row.outcome.pieces.map((p) => `${p.from}–${p.to}`).join(tx(" и "))));
   function update() {
-    const why = reason.value.trim() || "(причина)";
-    submit.textContent = affected.length ? `Закрыть и уведомить · ${plural(affected.length, "репетиция", "репетиции", "репетиций")}` : "Закрыть время";
+    const why = reason.value.trim() || tx("(причина)");
+    submit.textContent = affected.length ? tx("Закрыть и уведомить · {0}", plural(affected.length, "репетиция", "репетиции", "репетиций")) : tx("Закрыть время");
     if (!affected.length) { preview.hidden = true; return; }
     const row = affected[0];
     preview.replaceChildren(
-      el("div", { className: "bot-from", text: `Владельцам придёт в Telegram${affected.length > 1 ? ` · ${affected.length} сообщения, вот первое` : ""}` }),
+      el("div", { className: "bot-from", text: tx("Владельцам придёт в Telegram{0}", affected.length > 1 ? tx(" · {0} сообщения, вот первое", affected.length) : "") }),
       el("div", { className: "bot-text", text: row.notice_template.replace("{reason}", () => why) }), // the server's own text
     );
   }
@@ -2380,18 +2388,18 @@ async function openTakeoverForm() {
   update();
   const impact = affected.length
     ? el("div", { className: "affected" }, [
-      el("div", { className: "affected-title", text: "Затронет репетиции" }),
+      el("div", { className: "affected-title", text: tx("Затронет репетиции") }),
       ...affected.map((row) => el("div", { className: "affected-row" }, [
         el("div", {}, [el("strong", { text: row.song_title || t("webapp.song_missing") }), el("span", { className: "meta", text: ` · ${ownerLabel(row)}` })]),
         el("div", { className: `affected-outcome ${row.outcome.kind}` }, [`${row.start_time.slice(0, 5)}–${row.end_time.slice(0, 5)} → `, el("strong", { text: outcome(row) })]),
       ])),
     ])
-    : el("div", { className: "notice", text: "Время свободно, никого не затронет." });
+    : el("div", { className: "notice", text: tx("Время свободно, никого не затронет.") });
   const form = el("form", { className: "form close-form" }, [
-    el("h2", { text: "Закрыть время" }),
+    el("h2", { text: tx("Закрыть время") }),
     el("div", { className: "summary", text: when }),
     impact,
-    field("Причина — её увидят в сетке и в сообщении", reason),
+    field(tx("Причина — её увидят в сетке и в сообщении"), reason),
     presets,
     preview,
     error,
@@ -2400,7 +2408,7 @@ async function openTakeoverForm() {
   form.addEventListener("submit", async (event) => {
     event.preventDefault();
     const title = reason.value.trim();
-    if (!title) { error.textContent = "Укажите причину."; return; }
+    if (!title) { error.textContent = tx("Укажите причину."); return; }
     submit.disabled = true;
     try {
       await api("/priority", { method: "POST", body: { booking_date: selection.date, start_time: minutesToTime(selection.from), end_time: minutesToTime(selection.to), title } });
@@ -2412,7 +2420,7 @@ async function openTakeoverForm() {
     state.selection = null;
     state.takeover = false;
     closeSheet();
-    toast(affected.length ? "Время закрыто, сообщения отправлены" : "Время закрыто");
+    toast(affected.length ? tx("Время закрыто, сообщения отправлены") : tx("Время закрыто"));
     render();
   });
   openSheet([form]);
@@ -2427,7 +2435,7 @@ function bandRow(band) {
       el("div", { className: "band-name", text: band.name }),
       el("div", { className: "meta", text: `${membersCount(band.members.length)} · ${band.group_title}` }),
     ]),
-    el("span", { className: `role-tag${band.my_role === "лидер" ? " lead" : ""}`, text: band.my_role }),
+    el("span", { className: `role-tag${band.my_role === "лидер" ? " lead" : ""}`, text: tx(band.my_role) }),
     el("span", { className: "chev", "aria-hidden": "true", text: "›" }),
   ]);
 }
@@ -2450,9 +2458,9 @@ async function renderBands(screen, token) {
   const join = button(t("webapp.bands.join"), () => openJoinForm(), "btn secondary");
   screen.replaceChildren(
     el("div", { className: "actions toolbar" }, [create, join]),
-    ...(bands.length ? [el("div", { className: "section-title", text: "Мои коллективы" }), el("div", { className: "card list" }, bands.map(bandRow))]
+    ...(bands.length ? [el("div", { className: "section-title", text: tx("Мои коллективы") }), el("div", { className: "card list" }, bands.map(bandRow))]
       : [notice(t("webapp.bands.empty"))]),
-    ...(club.bands.length ? [el("div", { className: "section-title", text: "Остальные коллективы клуба" }), el("div", { className: "card list" }, club.bands.map(bandRow))] : []),
+    ...(club.bands.length ? [el("div", { className: "section-title", text: tx("Остальные коллективы клуба") }), el("div", { className: "card list" }, club.bands.map(bandRow))] : []),
   );
 }
 
@@ -2464,12 +2472,12 @@ function bandDetail(band) {
   const preview = 4;
   const left = band.weekly_limit_minutes - band.week_used_minutes;
   const next = band.upcoming[0];
-  const book = button("Записать репетицию", () => {
+  const book = button(tx("Записать репетицию"), () => {
     location.hash = "#/schedule";
-    toast(`Выберите свободное время, в форме — «${band.name}»`);
+    toast(tx("Выберите свободное время, в форме — «{0}»", band.name));
   });
-  const actions = [book, button("Пригласить", () => openInviteSheet(band), "btn secondary invite-btn")];
-  if (band.can_manage) actions.push(button("Управление", () => openManageSheet(band), "btn secondary manage-btn"));
+  const actions = [book, button(tx("Пригласить"), () => openInviteSheet(band), "btn secondary invite-btn")];
+  if (band.can_manage) actions.push(button(tx("Управление"), () => openManageSheet(band), "btn secondary manage-btn"));
   const rehearsals = band.upcoming.map((item) => {
     const row = el("button", { type: "button", className: "list-row" }, [
       el("span", { className: "when" }, [el("strong", { text: `${weekdayLabel(item.booking_date)} ${shortDate(item.booking_date)}` }), el("span", { text: `${item.start_time.slice(0, 5)}–${item.end_time.slice(0, 5)}` })]),
@@ -2481,37 +2489,37 @@ function bandDetail(band) {
   });
   const concerts = band.concerts.map((item) => el("a", { className: "list-row", href: `#/concerts/c/${item.concert_id}` }, [
     el("span", { className: "when" }, [el("strong", { text: shortDate(item.date) }), el("span", { text: item.title })]),
-    el("span", { className: "what", text: `«${item.number}» · ${item.people} чел.` }),
+    el("span", { className: "what", text: tx("«{0}» · {1} чел.", item.number, item.people) }),
     el("span", { className: "chev", "aria-hidden": "true", text: "›" }),
   ]));
-  const all = button(`Весь состав · ${band.members.length}`, () => openRosterSheet(band), "btn secondary full-roster");
+  const all = button(tx("Весь состав · {0}", band.members.length), () => openRosterSheet(band), "btn secondary full-roster");
   return [
-    el("a", { className: "back-link", href: "#/bands", text: "‹ Коллективы" }),
+    el("a", { className: "back-link", href: "#/bands", text: tx("‹ Коллективы") }),
     el("section", { className: "band-hero" }, [
       el("div", { className: "band-hero-top" }, [
         el("span", { className: "avatar big", "aria-hidden": "true", text: band.name.slice(0, 1) }),
-        el("div", {}, [el("h2", { className: "band-title", text: band.name }), el("div", { className: "meta", text: `${band.group_title} · лидер ${band.leader_name} · вы ${band.my_role}` })]),
+        el("div", {}, [el("h2", { className: "band-title", text: band.name }), el("div", { className: "meta", text: tx("{0} · лидер {1} · вы {2}", band.group_title, band.leader_name, tx(band.my_role)) })]),
       ]),
       el("div", { className: "band-stats" }, [
         stat(String(band.members.length), plural(band.members.length, "участник", "участника", "участников").split(" ")[1]),
-        stat(next ? `${weekdayLabel(next.booking_date)} ${next.start_time.slice(0, 5)}` : "—", "следующая"),
-        stat(left > 0 ? formatMinutes(left) : "0", left > 0 ? `лимита из ${formatMinutes(band.weekly_limit_minutes)}` : "лимит исчерпан"),
+        stat(next ? `${weekdayLabel(next.booking_date)} ${next.start_time.slice(0, 5)}` : "—", tx("следующая")),
+        stat(left > 0 ? formatMinutes(left) : "0", left > 0 ? tx("лимита из {0}", formatMinutes(band.weekly_limit_minutes)) : tx("лимит исчерпан")),
       ]),
       el("div", { className: "band-actions" }, actions),
     ]),
     el("section", { className: "card" }, [
-      el("h2", { text: "Ближайшие репетиции" }),
-      ...(rehearsals.length ? rehearsals : [el("div", { className: "empty-line", text: "Пока нет — запишитесь в расписании." })]),
+      el("h2", { text: tx("Ближайшие репетиции") }),
+      ...(rehearsals.length ? rehearsals : [el("div", { className: "empty-line", text: tx("Пока нет — запишитесь в расписании.") })]),
     ]),
     el("section", { className: "card" }, [
-      el("h2", { text: "Концерты" }),
-      ...(concerts.length ? concerts : [el("a", { className: "more-link", href: "#/concerts", text: "Подать номер на ближайший концерт ›" })]),
+      el("h2", { text: tx("Концерты") }),
+      ...(concerts.length ? concerts : [el("a", { className: "more-link", href: "#/concerts", text: tx("Подать номер на ближайший концерт ›") })]),
     ]),
     el("section", { className: "card" }, [
-      el("h2", { text: `Состав · ${band.members.length}` }),
+      el("h2", { text: tx("Состав · {0}", band.members.length) }),
       ...band.members.slice(0, preview).map((member) => memberRow(band, member)),
       band.members.length > preview ? all : null,
-      band.can_manage ? null : el("div", { className: "meta read-only", text: `Состав меняет лидер: ${band.leader_name}` }),
+      band.can_manage ? null : el("div", { className: "meta read-only", text: tx("Состав меняет лидер: {0}", band.leader_name) }),
     ]),
   ];
 }
@@ -2523,14 +2531,14 @@ function openRosterSheet(band) {
 function openInviteSheet(band) {
   const link = inviteLink(band.invite_code);
   openSheet([
-    el("h2", { text: `Пригласить в «${band.name}»` }),
-    el("div", { className: "summary", text: "Человек откроет ссылку, бот предложит вступить." }),
+    el("h2", { text: tx("Пригласить в «{0}»", band.name) }),
+    el("div", { className: "summary", text: tx("Человек откроет ссылку, бот предложит вступить.") }),
     sheetActions(
-      button("Отправить ссылку в Telegram", () => { shareInvite(band, link); toast("Откроется выбор чата в Telegram"); }),
+      button(tx("Отправить ссылку в Telegram"), () => { shareInvite(band, link); toast(tx("Откроется выбор чата в Telegram")); }),
       button(t("webapp.bands.link_copy"), () => copyText(link, "webapp.bands.link_copied"), "btn secondary"),
     ),
-    el("div", { className: "section-title", text: "Если ссылка не открывается" }),
-    el("div", { className: "code" }, [el("span", { text: "Код" }), el("strong", { className: "code-value", text: band.invite_code }),
+    el("div", { className: "section-title", text: tx("Если ссылка не открывается") }),
+    el("div", { className: "code" }, [el("span", { text: tx("Код") }), el("strong", { className: "code-value", text: band.invite_code }),
       button(t("webapp.bands.copy"), () => copyText(band.invite_code), "btn secondary small")]),
     sheetActions(closeButton()),
   ]);
@@ -2544,7 +2552,7 @@ function openPickMember(band, title, filter, onPick) {
     row.addEventListener("click", () => onPick(member));
     return row;
   });
-  openSheet([el("h2", { text: title }), ...rows, sheetActions(button("Назад", () => openManageSheet(band), "btn secondary"))]);
+  openSheet([el("h2", { text: title }), ...rows, sheetActions(button(tx("Назад"), () => openManageSheet(band), "btn secondary"))]);
 }
 
 function leaderConfirmText(member) {
@@ -2559,7 +2567,7 @@ function songChips(song, who) {
     const personal = who.value === PERSONAL;
     const { songs } = await api(`/recent-songs?${personal ? "personal=1" : `band_id=${encodeURIComponent(who.value)}`}`);
     box.replaceChildren(...songs.map((item) => {
-      const chip = el("button", { type: "button", className: "chip" }, [item.title, item.concert ? el("span", { className: "chip-note", text: " · концерт" }) : null]);
+      const chip = el("button", { type: "button", className: "chip" }, [item.title, item.concert ? el("span", { className: "chip-note", text: tx(" · концерт") }) : null]);
       chip.dataset.title = item.title;
       chip.addEventListener("click", () => {
         song.value = chip.classList.contains("on") ? "" : item.title;
@@ -2588,13 +2596,13 @@ function openManageSheet(band) {
     return row;
   };
   openSheet([
-    el("h2", { text: `Управление · ${band.name}` }),
-    action("Название", band.name, () => openRenameForm(band)),
-    action("Лидер", band.leader_name, () => openPickMember(band, "Кому передать лидерство?", (m) => !m.is_owner, (member) =>
+    el("h2", { text: tx("Управление · {0}", band.name) }),
+    action(tx("Название"), band.name, () => openRenameForm(band)),
+    action(tx("Лидер"), band.leader_name, () => openPickMember(band, tx("Кому передать лидерство?"), (m) => !m.is_owner, (member) =>
       openConfirm({ title: t("webapp.bands.make_leader"), text: leaderConfirmText(member), confirmLabel: t("webapp.bands.make_leader"),
         errorKey: "webapp.bands.member_error", doneKey: "webapp.bands.leader_done", run: () => api(`/bands/${band.id}/owner`, { method: "PATCH", body: { member_id: member.id } }) }))),
-    action("Роли и состав", "нажмите на участника, чтобы сменить роль или убрать", () => openRosterSheet(band)),
-    action(t("webapp.bands.delete"), "будущие брони отменятся", () => openDeleteBand(band), true),
+    action(tx("Роли и состав"), tx("нажмите на участника, чтобы сменить роль или убрать"), () => openRosterSheet(band)),
+    action(t("webapp.bands.delete"), tx("будущие брони отменятся"), () => openDeleteBand(band), true),
     sheetActions(closeButton()),
   ]);
 }
@@ -2609,10 +2617,14 @@ function chosenLanguage() {
 function appLanguage() {
   return (state.me && state.me.registered && state.me.language) || chosenLanguage() || telegramLanguage();
 }
-function L(ru, en, kz) {
-  const lang = appLanguage();
-  return lang === "en" ? en : lang === "kz" ? kz : ru;
+// The app's own words are written in Russian; the Russian text is the key of its translation (webapp.tx.<text> in
+// app/locales/en.json and kz.json). {0}, {1}… are filled from the arguments. A missing translation shows the Russian.
+function tx(text, ...args) {
+  const out = appLanguage() === "ru" ? text : state.strings[`webapp.tx.${text}`] || text;
+  return args.length ? out.replace(/\{(\d+)\}/g, (_, index) => String(args[Number(index)])) : out;
 }
+// Marks a Russian text kept in a constant: it is translated with tx() where it is shown.
+const N_ = (text) => text;
 async function setLanguage(lang) {
   try { localStorage.setItem("aitu-lang", lang); } catch {}
   if (state.me && state.me.registered) {
@@ -2638,14 +2650,14 @@ function languageSwitch() {
   }));
 }
 function languageCard() {
-  return el("section", { className: "card lang-card" }, [el("h2", {}, [L("Язык", "Language", "Тіл")]), languageSwitch()]);
+  return el("section", { className: "card lang-card" }, [el("h2", {}, [tx("Язык")]), languageSwitch()]);
 }
 
 const REMINDER_OPTIONS = [
   ["evening", "Накануне в 20:00", "Day before, 20:00", "Алдыңғы күні 20:00"], ["180", "За 3 ч", "3 h before", "3 сағат бұрын"],
   ["120", "За 2 ч", "2 h before", "2 сағат бұрын"], ["60", "За 1 ч", "1 h before", "1 сағат бұрын"], ["30", "За 30 мин", "30 min before", "30 минут бұрын"],
 ];
-const reminderLabel = (option) => L(option[1], option[2], option[3]);
+const reminderLabel = (option) => ({ en: option[2], kz: option[3] })[appLanguage()] || option[1];
 
 function notifySwitch(checked) {
   const node = el("input", { type: "checkbox", role: "switch", className: "switch" });
@@ -2669,15 +2681,15 @@ function notificationSettings(me) {
   const reminders = notifySwitch(me.rehearsal_reminders_enabled);
   let offsets = [...(me.reminder_offsets || ["evening", "120"])];
   const status = el("div", { className: "notify-status", role: "status" });
-  const offNote = el("div", { className: "notice error off-note", text: L("Бот сейчас ничего не присылает, даже если вашу бронь перенесут или отменят. Настройки ниже сохранены и заработают, когда включите сообщения.", "The bot sends nothing now, even if your booking is moved or cancelled. The settings below are saved and start working when you turn messages on.", "Бот қазір ештеңе жібермейді, броньыңыз ауыстырылса не болдырылмаса да. Төмендегі баптаулар сақталған, хабарламаларды қосқанда іске қосылады.") });
-  const reminderRow = notifyRow(L("Напоминания о репетициях", "Rehearsal reminders", "Репетиция туралы еске салу"), "", reminders);
+  const offNote = el("div", { className: "notice error off-note", text: tx("Бот сейчас ничего не присылает, даже если вашу бронь перенесут или отменят. Настройки ниже сохранены и заработают, когда включите сообщения.") });
+  const reminderRow = notifyRow(tx("Напоминания о репетициях"), "", reminders);
   const chipButtons = REMINDER_OPTIONS.map((option) => {
     const [value] = option;
     const chip = el("button", { type: "button", className: "chip", text: reminderLabel(option) });
     chip.addEventListener("click", () => {
       if (chip.disabled) return;
       if (offsets.includes(value)) {
-        if (offsets.length === 1) { toast("Оставьте хотя бы одно время или выключите напоминания"); return; }
+        if (offsets.length === 1) { toast(tx("Оставьте хотя бы одно время или выключите напоминания")); return; }
         offsets = offsets.filter((item) => item !== value);
       } else offsets.push(value);
       save(null);
@@ -2686,10 +2698,10 @@ function notificationSettings(me) {
   });
   const chips = el("div", { className: "chips reminder-chips" }, [...chipButtons.map((item) => item.chip)]);
   const group = el("div", { className: "notify-group" }, [
-    notifyRow(L("Коллективы", "Bands", "Ұжымдар"), L("приглашения, вступление, смена роли", "invites, joining, role changes", "шақырулар, қосылу, рөл ауысуы"), bands, true),
+    notifyRow(tx("Коллективы"), tx("приглашения, вступление, смена роли"), bands, true),
     reminderRow,
     chips,
-    notifyRow(L("Переносы и отмены броней", "Moves and cancellations", "Броньды ауыстыру мен болдырмау"), L("в том числе когда админ закрыл время; отдельно не отключаются", "including when an admin closes the room; cannot be turned off separately", "әкімші уақытты жапқанда да; бөлек өшірілмейді"), el("span", { className: "always", text: L("всегда", "always", "әрқашан") })),
+    notifyRow(tx("Переносы и отмены броней"), tx("в том числе когда админ закрыл время; отдельно не отключаются"), el("span", { className: "always", text: tx("всегда") })),
   ]);
   function sync() {
     const on = master.checked;
@@ -2703,18 +2715,18 @@ function notificationSettings(me) {
       chip.disabled = !on;
     }
     const order = REMINDER_OPTIONS.map(([value]) => value).filter((value) => offsets.includes(value));
-    reminderRow.sub.textContent = reminders.checked ? order.map((value) => reminderLabel(REMINDER_OPTIONS.find(([v]) => v === value)).toLowerCase()).join(", ") : L("выключены", "off", "өшірулі");
+    reminderRow.sub.textContent = reminders.checked ? order.map((value) => reminderLabel(REMINDER_OPTIONS.find(([v]) => v === value)).toLowerCase()).join(", ") : tx("выключены");
   }
   async function save(changed) {
     sync();
-    status.textContent = "Сохраняю…";
+    status.textContent = tx("Сохраняю…");
     try {
       const updated = await api("/me/notifications", { method: "PUT", body: {
         notifications_enabled: master.checked, rehearsal_reminders_enabled: reminders.checked, band_notifications_enabled: bands.checked, reminder_offsets: offsets,
       } });
       Object.assign(me, updated);
       const now = new Date();
-      status.textContent = `✓ Сохранено в ${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`;
+      status.textContent = tx("✓ Сохранено в {0}:{1}", String(now.getHours()).padStart(2, "0"), String(now.getMinutes()).padStart(2, "0"));
     } catch (failure) {
       if (changed) changed.checked = !changed.checked;
       sync();
@@ -2724,8 +2736,8 @@ function notificationSettings(me) {
   for (const node of [master, bands, reminders]) node.addEventListener("change", () => save(node));
   sync();
   return el("section", { className: "card notify" }, [
-    el("h2", { text: L("Уведомления в Telegram", "Telegram notifications", "Telegram хабарламалары") }),
-    el("label", { className: "notify-row master" }, [el("span", { className: "notify-title", text: L("Сообщения от бота", "Bot messages", "Бот хабарламалары") }), master]),
+    el("h2", { text: tx("Уведомления в Telegram") }),
+    el("label", { className: "notify-row master" }, [el("span", { className: "notify-title", text: tx("Сообщения от бота") }), master]),
     offNote,
     group,
     status,
@@ -2735,8 +2747,8 @@ function notificationSettings(me) {
 /* ---------- concerts: announce, apply, list for ДСВР, history ---------- */
 
 const HISTORY_SOURCE = {
-  club: { text: "Концерт клуба", cls: "st-confirmed" },
-  own: { text: "Добавлено вами", cls: "st-personal" },
+  club: { text: N_("Концерт клуба"), cls: "st-confirmed" },
+  own: { text: N_("Добавлено вами"), cls: "st-personal" },
 };
 
 // The club's date (the schedule knows it), else the device's.
@@ -2767,7 +2779,7 @@ function shrinkPhoto(file) {
   });
 }
 
-function photoPicker(onFiles, label = "+ Фото") {
+function photoPicker(onFiles, label = tx("+ Фото")) {
   const picker = el("input", { type: "file", accept: "image/*", multiple: "" });
   picker.addEventListener("change", async () => {
     const files = [...picker.files];
@@ -2777,20 +2789,20 @@ function photoPicker(onFiles, label = "+ Фото") {
     try {
       photos = await Promise.all(files.map(shrinkPhoto));
     } catch (_) {
-      toast("Этот файл не похож на фото", true);
+      toast(tx("Этот файл не похож на фото"), true);
       return;
     }
     try {
       await onFiles(photos);
     } catch (failure) {
-      toast(failureDetail(failure) || "Не получилось добавить фото", true);
+      toast(failureDetail(failure) || tx("Не получилось добавить фото"), true);
     }
   });
   return el("label", { className: "photo-add" }, [label, picker]);
 }
 
 function photoStrip(urls) {
-  return urls.length ? el("div", { className: "photos" }, urls.map((src) => el("img", { src, alt: "Фото с выступления" }))) : null;
+  return urls.length ? el("div", { className: "photos" }, urls.map((src) => el("img", { src, alt: tx("Фото с выступления") }))) : null;
 }
 
 function historyCard(item) {
@@ -2805,7 +2817,7 @@ function historyCard(item) {
     el("h3", { text: item.event_title }),
     el("p", { className: "meta", text: [item.band_name, item.song_title, item.instrument_role].filter(Boolean).join(" · ") }),
     photoStrip(item.photos),
-    el("div", { className: "history-foot" }, [el("span", { className: `status ${HISTORY_SOURCE[key].cls}`, text: HISTORY_SOURCE[key].text }), add]),
+    el("div", { className: "history-foot" }, [el("span", { className: `status ${HISTORY_SOURCE[key].cls}`, text: tx(HISTORY_SOURCE[key].text) }), add]),
   ]);
 }
 
@@ -2816,143 +2828,145 @@ function historyText(items) {
 function historySummary(items) {
   const club = items.filter((item) => item.source === "club").length;
   return el("section", { className: "card gpa-summary" }, [
-    el("div", { className: "gpa-figure" }, [el("strong", { text: String(items.length) }), el("span", { text: ` ${plural(items.length, "выступление", "выступления", "выступлений").replace(/^\d+ /, "")} за учебный год` })]),
-    el("p", { className: "meta", text: `Концерты клуба (${club}) появляются здесь сами. Другие мероприятия, за которые дают соцGPA, добавьте вручную — список пригодится, когда будете подавать.` }),
-    sheetActions(button("Скопировать списком", () => copyText(historyText(items), "webapp.bands.copied"), "btn secondary copy-history")),
+    el("div", { className: "gpa-figure" }, [el("strong", { text: String(items.length) }), el("span", { text: tx(" {0} за учебный год", plural(items.length, "выступление", "выступления", "выступлений").replace(/^\d+ /, "")) })]),
+    el("p", { className: "meta", text: tx("Концерты клуба ({0}) появляются здесь сами. Другие мероприятия, за которые дают соцGPA, добавьте вручную — список пригодится, когда будете подавать.", club) }),
+    sheetActions(button(tx("Скопировать списком"), () => copyText(historyText(items), "webapp.bands.copied"), "btn secondary copy-history")),
   ]);
 }
 
 function openAddEventForm() {
-  const title = input({ type: "text", maxlength: "120", placeholder: "Например, День студента" });
+  const title = input({ type: "text", maxlength: "120", placeholder: tx("Например, День студента") });
   const date = input({ type: "date", max: todayIso() });
   const place = input({ type: "text", maxlength: "120" });
-  const role = input({ type: "text", maxlength: "80", placeholder: "вокал, гитара, ведущий…" });
+  const role = input({ type: "text", maxlength: "80", placeholder: tx("вокал, гитара, ведущий…") });
   let photos = [];
   const thumbs = el("div", { className: "photos" });
-  const picker = photoPicker((urls) => { photos = photos.concat(urls); thumbs.replaceChildren(...photos.map((src) => el("img", { src, alt: "" }))); }, "Выбрать фото");
+  const picker = photoPicker((urls) => { photos = photos.concat(urls); thumbs.replaceChildren(...photos.map((src) => el("img", { src, alt: "" }))); }, tx("Выбрать фото"));
   const error = el("div", { className: "form-error" });
   const form = el("form", { className: "form" }, [
-    el("h2", { text: "Добавить мероприятие" }),
-    field("Название", title),
-    field("Дата", date),
-    field("Место", place),
-    field("Что вы делали", role),
-    el("div", { className: "photo-field" }, [el("span", {}, ["Фото"]), picker, thumbs]),
+    el("h2", { text: tx("Добавить мероприятие") }),
+    field(tx("Название"), title),
+    field(tx("Дата"), date),
+    field(tx("Место"), place),
+    field(tx("Что вы делали"), role),
+    el("div", { className: "photo-field" }, [el("span", {}, [tx("Фото")]), picker, thumbs]),
     error,
-    sheetActions(el("button", { className: "btn", type: "submit", text: "Добавить в историю" }), closeButton(t("webapp.form.cancel"))),
+    sheetActions(el("button", { className: "btn", type: "submit", text: tx("Добавить в историю") }), closeButton(t("webapp.form.cancel"))),
   ]);
   form.addEventListener("submit", async (event) => {
     event.preventDefault();
-    if (!title.value.trim() || !date.value) { error.textContent = "Укажите название и дату."; return; }
+    if (!title.value.trim() || !date.value) { error.textContent = tx("Укажите название и дату."); return; }
     try {
       await api("/history", { method: "POST", body: { title: title.value.trim(), date: date.value, location: place.value.trim(), role: role.value.trim(), photos } });
     } catch (failure) {
-      error.textContent = failureDetail(failure) || "Не получилось добавить.";
+      error.textContent = failureDetail(failure) || tx("Не получилось добавить.");
       return;
     }
     closeSheet();
-    toast("Добавлено в историю");
+    toast(tx("Добавлено в историю"));
     render();
   });
   openSheet([form]);
 }
 
 const NUMBER_STATUS = {
-  submitted: ["Подан", "st-open"], review: ["На отборе", "st-pending"], passed: ["Прошёл", "st-confirmed"],
-  rework: ["Доработать", "st-pending"], rejected: ["Не прошёл", "st-own"],
+  submitted: [N_("Подан"), "st-open"], review: [N_("На отборе"), "st-pending"], passed: [N_("Прошёл"), "st-confirmed"],
+  rework: [N_("Доработать"), "st-pending"], rejected: [N_("Не прошёл"), "st-own"],
 };
 const STAGE_STEPS = [
-  ["applications", "Приём"], ["review", "Отбор"], ["published", "Список"], ["order", "Порядок"], ["done", "Концерт"],
+  ["applications", N_("Приём")], ["review", N_("Отбор")], ["published", N_("Список")], ["order", N_("Порядок")], ["done", N_("Концерт")],
 ];
 
 function numberStatus(status) {
   const [text, cls] = NUMBER_STATUS[status] || NUMBER_STATUS.submitted;
-  return el("span", { className: `status ${cls}`, text });
+  return el("span", { className: `status ${cls}`, text: tx(text) });
 }
 
 function stageStepper(concert) {
   const at = STAGE_STEPS.findIndex(([key]) => key === concert.stage);
-  const dates = { applications: `до ${shortDate(concert.deadline)}`, review: "по видео", published: "прошедших", order: concert.dress ? `ген. ${concert.dress === concert.date ? concert.dress_from : shortDate(concert.dress)}` : "время позже", done: shortDate(concert.date) };
+  const dates = { applications: tx("до {0}", shortDate(concert.deadline)), review: tx("по видео"), published: tx("прошедших"), order: concert.dress ? tx("ген. {0}", concert.dress === concert.date ? concert.dress_from : shortDate(concert.dress)) : tx("время позже"), done: shortDate(concert.date) };
   return el("ol", { className: "stepper" }, STAGE_STEPS.map(([key, label], index) => el("li", { className: index < at ? "past" : index === at ? "now" : "" }, [
-    el("span", { className: "dot", "aria-hidden": "true" }), el("strong", { text: label }), el("span", { text: dates[key] }),
+    el("span", { className: "dot", "aria-hidden": "true" }), el("strong", { text: tx(label) }), el("span", { text: dates[key] }),
   ])));
 }
 
 function concertRow(item, admin) {
-  const stageText = { applications: `Приём номеров до ${shortDate(item.deadline)}`, review: "Идёт отбор", published: "Список прошедших готов", order: item.dress ? `Порядок генеральной ${shortDate(item.dress)}` : "Порядок номеров готов", done: "Прошёл" };
+  const stageText = { applications: tx("Приём номеров до {0}", shortDate(item.deadline)), review: tx("Идёт отбор"), published: tx("Список прошедших готов"), order: item.dress ? tx("Порядок генеральной {0}", shortDate(item.dress)) : tx("Порядок номеров готов"), done: tx("Прошёл") };
   return el("a", { className: "card concert-link", href: `#/concerts/c/${item.id}` }, [
     el("div", { className: "meta", text: `${fullDate(item.date)}, ${item.time} · ${item.location}` }),
     el("h3", { text: item.title }),
     el("div", { className: "concert-tags" }, [
       el("span", { className: `status ${item.accepts ? "st-open" : "st-personal"}`, text: stageText[item.stage] }),
       admin ? el("span", { className: "status st-personal", text: plural(item.numbers, "номер", "номера", "номеров") }) : null,
-      ...item.my_numbers.map((n) => el("span", { className: `status ${NUMBER_STATUS[n.status][1]}`, text: `«${n.title}» · ${NUMBER_STATUS[n.status][0].toLowerCase()}` })),
+      ...item.my_numbers.map((n) => el("span", { className: `status ${NUMBER_STATUS[n.status][1]}`, text: `«${n.title}» · ${tx(NUMBER_STATUS[n.status][0]).toLowerCase()}` })),
     ]),
   ]);
 }
 
-const LIMIT_ROLES = ["вокал", "гитара", "бас", "барабаны", "клавишные"];
+const LIMIT_ROLES = [N_("вокал"), N_("гитара"), N_("бас"), N_("барабаны"), N_("клавишные")];
+N_("другое"); // the server's category of an instrument outside LIMIT_ROLES, shown with tx()
+N_("лидер"); N_("участник"); N_("админ клуба"); // the server's band.my_role, shown with tx()
 
 function openCreateConcertForm() {
-  const title = input({ type: "text", maxlength: "120", placeholder: "Например, Весенний концерт" });
+  const title = input({ type: "text", maxlength: "120", placeholder: tx("Например, Весенний концерт") });
   const date = input({ type: "date", min: todayIso() });
   const time = input({ type: "time", step: "1800" }, "18:00");
-  const place = input({ type: "text", maxlength: "120" }, "Актовый зал");
+  const place = input({ type: "text", maxlength: "120" }, tx("Актовый зал"));
   const deadline = input({ type: "date", min: todayIso() });
   const dress = input({ type: "date", min: todayIso() });
   const dressFrom = input({ type: "time", step: "900" });
   const dressTo = input({ type: "time", step: "900" });
   const defaults = { "вокал": 2, "гитара": 2, "бас": 2, "барабаны": 0, "клавишные": 0 };
   const limitInputs = LIMIT_ROLES.map((role) => {
-    const node = input({ type: "number", min: "0", max: "9", inputmode: "numeric", "aria-label": role }, defaults[role] ? String(defaults[role]) : "");
-    node.placeholder = "без лимита";
+    const node = input({ type: "number", min: "0", max: "9", inputmode: "numeric", "aria-label": tx(role) }, defaults[role] ? String(defaults[role]) : "");
+    node.placeholder = tx("без лимита");
     return { role, node };
   });
   const error = el("div", { className: "form-error" });
   const form = el("form", { className: "form" }, [
-    el("h2", { text: "Новый концерт" }),
-    field("Название", title),
-    el("div", { className: "two" }, [field("Дата", date), field("Начало", time)]),
-    field("Место", place),
-    field("Приём номеров до", deadline),
-    el("fieldset", { className: "limits-field" }, [el("legend", { text: "Генеральная — если уже известна" }), field("День", dress), el("div", { className: "two" }, [field("С", dressFrom), field("До", dressTo)])]),
+    el("h2", { text: tx("Новый концерт") }),
+    field(tx("Название"), title),
+    el("div", { className: "two" }, [field(tx("Дата"), date), field(tx("Начало"), time)]),
+    field(tx("Место"), place),
+    field(tx("Приём номеров до"), deadline),
+    el("fieldset", { className: "limits-field" }, [el("legend", { text: tx("Генеральная — если уже известна") }), field(tx("День"), dress), el("div", { className: "two" }, [field(tx("С"), dressFrom), field(tx("До"), dressTo)])]),
     el("fieldset", { className: "limits-field" }, [
-      el("legend", {}, ["Номеров на человека"]),
-      ...limitInputs.map(({ role, node }) => el("label", { className: "limit-row" }, [el("span", { text: role }), node])),
+      el("legend", {}, [tx("Номеров на человека")]),
+      ...limitInputs.map(({ role, node }) => el("label", { className: "limit-row" }, [el("span", { text: tx(role) }), node])),
     ]),
     error,
-    sheetActions(el("button", { className: "btn", type: "submit", text: "Создать концерт" }), closeButton(t("webapp.form.cancel"))),
+    sheetActions(el("button", { className: "btn", type: "submit", text: tx("Создать концерт") }), closeButton(t("webapp.form.cancel"))),
   ]);
   form.addEventListener("submit", async (event) => {
     event.preventDefault();
-    if (!title.value.trim() || !date.value || !deadline.value) { error.textContent = "Заполните название, дату концерта и срок приёма номеров."; return; }
-    if (!(deadline.value < date.value) || (dress.value && !(deadline.value < dress.value && dress.value <= date.value))) { error.textContent = "Порядок дат: приём номеров → генеральная → концерт."; return; }
-    if (dress.value && (!dressFrom.value || !dressTo.value || dressFrom.value >= dressTo.value)) { error.textContent = "Укажите время генеральной: с и до."; return; }
+    if (!title.value.trim() || !date.value || !deadline.value) { error.textContent = tx("Заполните название, дату концерта и срок приёма номеров."); return; }
+    if (!(deadline.value < date.value) || (dress.value && !(deadline.value < dress.value && dress.value <= date.value))) { error.textContent = tx("Порядок дат: приём номеров → генеральная → концерт."); return; }
+    if (dress.value && (!dressFrom.value || !dressTo.value || dressFrom.value >= dressTo.value)) { error.textContent = tx("Укажите время генеральной: с и до."); return; }
     const limits = Object.fromEntries(limitInputs.map(({ role, node }) => [role, Number(node.value) || 0]));
     let id;
     try {
       ({ id } = await api("/concerts", { method: "POST", body: { title: title.value.trim(), date: date.value, time: time.value, location: place.value.trim(), deadline: deadline.value, dress: dress.value || null, dress_from: dressFrom.value || null, dress_to: dressTo.value || null, limits } }));
     } catch (failure) {
-      error.textContent = failureDetail(failure) || "Не получилось создать концерт.";
+      error.textContent = failureDetail(failure) || tx("Не получилось создать концерт.");
       return;
     }
     closeSheet();
-    toast("Концерт создан");
+    toast(tx("Концерт создан"));
     location.hash = `#/concerts/c/${id}`;
   });
   openSheet([form]);
 }
 
 function openApplyForm(concert) {
-  const who = el("select", {}, [...concert.my_bands.map((band) => el("option", { value: String(band.id), text: band.name })), el("option", { value: "solo", text: "Сольно — только я" })]);
-  const title = input({ type: "text", maxlength: "120", placeholder: "Песня или название номера" });
-  const soloRole = el("select", {}, LIMIT_ROLES.map((role) => el("option", { value: role, text: role })));
-  const soloField = field("Что вы исполняете", soloRole);
+  const who = el("select", {}, [...concert.my_bands.map((band) => el("option", { value: String(band.id), text: band.name })), el("option", { value: "solo", text: tx("Сольно — только я") })]);
+  const title = input({ type: "text", maxlength: "120", placeholder: tx("Песня или название номера") });
+  const soloRole = el("select", {}, LIMIT_ROLES.map((role) => el("option", { value: role, text: tx(role) })));
+  const soloField = field(tx("Что вы исполняете"), soloRole);
   const video = videoPicker();
   const people = el("div", { className: "people-checks" });
   const warning = el("div", { className: "name-warning" });
   const error = el("div", { className: "form-error" });
-  const submit = el("button", { className: "btn", type: "submit", text: "Подать номер" });
+  const submit = el("button", { className: "btn", type: "submit", text: tx("Подать номер") });
   let checks = [];
   const used = (member) => concert.loads[`${member.id}|${member.category}`] || 0;
   const limitOf = (member) => concert.limits[member.category] || 0;
@@ -2966,10 +2980,10 @@ function openApplyForm(concert) {
       box.disabled = !band;
       box.addEventListener("change", warn);
       const limit = limitOf(member);
-      const load = el("span", { className: "meta", text: limit ? `${member.role} · ${used(member)} из ${limit}` : member.role });
+      const load = el("span", { className: "meta", text: limit ? tx("{0} · {1} из {2}", member.role, used(member), limit) : member.role });
       return { box, member, row: el("label", { className: "check-row" }, [box, el("span", { text: member.name }), load]) };
     });
-    people.replaceChildren(el("div", { className: "people-head", text: band ? "Состав номера" : "Выступаете вы" }), ...checks.map((c) => c.row));
+    people.replaceChildren(el("div", { className: "people-head", text: band ? tx("Состав номера") : tx("Выступаете вы") }), ...checks.map((c) => c.row));
     warn();
   }
   function warn() {
@@ -2978,8 +2992,8 @@ function openApplyForm(concert) {
     checks.forEach(({ member, row }) => row.classList.toggle("over", Boolean(limitOf(member) && used(member) >= limitOf(member))));
     const bad = chosen.filter(({ member }) => !isFullName(member.name)).map(({ member }) => member.name);
     const lines = [];
-    if (over.length) lines.push(`Лимит: ${over.map(({ member }) => `${member.name} уже в ${used(member)} номерах как ${member.category}`).join("; ")} (не больше ${limitOf(over[0].member)}). Снимите отметку или замените человека.`);
-    if (bad.length) lines.push(`Без имени и фамилии: ${bad.join(", ")}. В список для ДСВР их не внесут — попросите обновить профиль.`);
+    if (over.length) lines.push(tx("Лимит: {0} (не больше {1}). Снимите отметку или замените человека.", over.map(({ member }) => tx("{0} уже в {1} номерах как {2}", member.name, used(member), tx(member.category))).join("; "), limitOf(over[0].member)));
+    if (bad.length) lines.push(tx("Без имени и фамилии: {0}. В список для ДСВР их не внесут — попросите обновить профиль.", bad.join(", ")));
     warning.replaceChildren(...lines.map((text) => el("div", { text })));
     submit.disabled = over.length > 0;
   }
@@ -2987,11 +3001,11 @@ function openApplyForm(concert) {
   soloRole.addEventListener("change", fillPeople);
   fillPeople();
   const form = el("form", { className: "form" }, [
-    el("h2", { text: `Номер на «${concert.title}»` }),
-    el("div", { className: "summary", text: `Приём до ${shortDate(concert.deadline)}, потом отбор по видео. Кто прошёл — увидите здесь и в Telegram.` }),
-    field("Кто выступает", who),
+    el("h2", { text: tx("Номер на «{0}»", concert.title) }),
+    el("div", { className: "summary", text: tx("Приём до {0}, потом отбор по видео. Кто прошёл — увидите здесь и в Telegram.", shortDate(concert.deadline)) }),
+    field(tx("Кто выступает"), who),
     soloField,
-    field("Номер", title),
+    field(tx("Номер"), title),
     video.node,
     people,
     warning,
@@ -3001,19 +3015,19 @@ function openApplyForm(concert) {
   form.addEventListener("submit", async (event) => {
     event.preventDefault();
     const chosen = checks.filter(({ box }) => box.checked);
-    if (!title.value.trim()) { error.textContent = "Напишите, что будете исполнять."; return; }
-    if (!video.value()) { error.textContent = "Добавьте видео — по нему проходит отбор."; return; }
-    if (!chosen.length) { error.textContent = "Отметьте хотя бы одного участника."; return; }
+    if (!title.value.trim()) { error.textContent = tx("Напишите, что будете исполнять."); return; }
+    if (!video.value()) { error.textContent = tx("Добавьте видео — по нему проходит отбор."); return; }
+    if (!chosen.length) { error.textContent = tx("Отметьте хотя бы одного участника."); return; }
     try {
       const solo = who.value === "solo";
       await api(`/concerts/${concert.id}/applications`, { method: "POST", body: { band_id: solo ? null : Number(who.value), title: title.value.trim(),
         video: video.value(), member_ids: chosen.map(({ member }) => member.id), role: solo ? soloRole.value : null } });
     } catch (failure) {
-      error.textContent = failureDetail(failure) || "Не получилось подать номер.";
+      error.textContent = failureDetail(failure) || tx("Не получилось подать номер.");
       return;
     }
     closeSheet();
-    toast("Номер подан");
+    toast(tx("Номер подан"));
     render();
   });
   openSheet([form]);
@@ -3022,12 +3036,12 @@ function openApplyForm(concert) {
 function openNumberSheet(application) {
   openSheet([
     el("h2", { text: `«${application.title}»` }),
-    el("div", { className: "summary", text: `${application.band_name} · подал(а) ${application.by}` }),
+    el("div", { className: "summary", text: tx("{0} · подал(а) {1}", application.band_name, application.by) }),
     el("div", { className: "number-head" }, [numberStatus(application.status), application.video ? videoLink(application) : null]),
     application.comment ? el("div", { className: "review-comment", text: application.comment }) : null,
     ...application.people.map((p) => el("div", { className: "member static" }, [
       el("div", {}, [el("div", { className: "member-name" }, [personLink({ telegram_id: p.telegram_id, name: p.name, telegram_username: p.telegram_username })]), el("div", { className: "meta", text: `${p.role} · ${p.study_group}` })]),
-      p.full_name ? null : el("span", { className: "status st-pending", text: "нет полного имени" }),
+      p.full_name ? null : el("span", { className: "status st-pending", text: tx("нет полного имени") }),
     ])),
     sheetActions(closeButton()),
   ]);
@@ -3037,32 +3051,32 @@ function openResubmitForm(concert, application) {
   const video = videoPicker();
   const error = el("div", { className: "form-error" });
   const form = el("form", { className: "form" }, [
-    el("h2", {}, [`Новое видео: «${application.title}»`]),
+    el("h2", {}, [tx("Новое видео: «{0}»", application.title)]),
     el("div", { className: "review-comment", text: application.comment }),
     video.node,
-    el("div", { className: "summary", text: "Номер вернётся на отбор, решение придёт сообщением." }),
+    el("div", { className: "summary", text: tx("Номер вернётся на отбор, решение придёт сообщением.") }),
     error,
-    sheetActions(el("button", { className: "btn", type: "submit", text: "Отправить на отбор" }), closeButton(t("webapp.form.cancel"))),
+    sheetActions(el("button", { className: "btn", type: "submit", text: tx("Отправить на отбор") }), closeButton(t("webapp.form.cancel"))),
   ]);
   form.addEventListener("submit", async (event) => {
     event.preventDefault();
-    if (!video.value()) { error.textContent = "Добавьте новое видео."; return; }
+    if (!video.value()) { error.textContent = tx("Добавьте новое видео."); return; }
     try {
       await api(`/concerts/${concert.id}/resubmit`, { method: "POST", body: { id: application.id, video: video.value() } });
     } catch (failure) {
-      error.textContent = failureDetail(failure) || "Не получилось отправить.";
+      error.textContent = failureDetail(failure) || tx("Не получилось отправить.");
       return;
     }
     closeSheet();
-    toast("Номер снова на отборе");
+    toast(tx("Номер снова на отборе"));
     render();
   });
   openSheet([form]);
 }
 
 function videoPicker() {
-  const link = input({ type: "url", placeholder: "Ссылка: YouTube, Google Диск, Яндекс Диск" });
-  return { node: field("Видео номера", link), value: () => link.value.trim() };
+  const link = input({ type: "url", placeholder: tx("Ссылка: YouTube, Google Диск, Яндекс Диск") });
+  return { node: field(tx("Видео номера"), link), value: () => link.value.trim() };
 }
 
 function videoUrl(value) {
@@ -3071,7 +3085,7 @@ function videoUrl(value) {
 
 function videoLink(application) {
   const url = videoUrl(application.video);
-  const link = el("a", { className: "video-link", href: url, target: "_blank", rel: "noopener", text: "▶ Видео" });
+  const link = el("a", { className: "video-link", href: url, target: "_blank", rel: "noopener", text: tx("▶ Видео") });
   link.addEventListener("click", (event) => {
     if (!tg || !tg.openLink) return;
     event.preventDefault();
@@ -3094,25 +3108,25 @@ function openDsvrSheet(concert) {
   const list = [...rows.values()].sort((a, b) => a.name.localeCompare(b.name, "ru"));
   const bad = list.filter((p) => !p.full_name);
   const table = el("table", { className: "dsvr" }, [
-    el("thead", {}, [el("tr", {}, ["№", "ФИО", "Группа", "Инструмент"].map((text) => el("th", { text })))]),
+    el("thead", {}, [el("tr", {}, ["№", tx("ФИО"), tx("Группа"), tx("Инструмент")].map((text) => el("th", { text })))]),
     el("tbody", {}, list.map((p, index) => el("tr", { className: p.full_name ? "" : "bad" }, [
-      el("td", { text: String(index + 1) }), el("td", { text: p.full_name ? p.name : `${p.name} — нет ФИО` }), el("td", { text: p.study_group }), el("td", { text: p.roles.join(", ") }),
+      el("td", { text: String(index + 1) }), el("td", { text: p.full_name ? p.name : tx("{0} — нет ФИО", p.name) }), el("td", { text: p.study_group }), el("td", { text: p.roles.join(", ") }),
     ]))),
   ]);
   const tsv = ["№\tФИО\tГруппа\tИнструмент", ...list.map((p, index) => `${index + 1}\t${p.name}\t${p.study_group}\t${p.roles.join(", ")}`)].join("\n");
   openSheet([
-    el("h2", {}, ["Список для ДСВР"]),
-    el("div", { className: "summary", text: `${concert.title}, ${fullDate(concert.date)} · ${plural(list.length, "человек", "человека", "человек")} · ${plural(source.length, "номер", "номера", "номеров")}${concert.program.length ? " (прошедшие отбор)" : " (все поданные, отбор ещё не прошёл)"}` }),
-    bad.length ? el("div", { className: "name-warning", text: `${bad.length} без имени и фамилии — список с ними не примут.` }) : null,
+    el("h2", {}, [tx("Список для ДСВР")]),
+    el("div", { className: "summary", text: `${concert.title}, ${fullDate(concert.date)} · ${plural(list.length, "человек", "человека", "человек")} · ${plural(source.length, "номер", "номера", "номеров")}${concert.program.length ? tx(" (прошедшие отбор)") : tx(" (все поданные, отбор ещё не прошёл)")}` }),
+    bad.length ? el("div", { className: "name-warning", text: tx("{0} без имени и фамилии — список с ними не примут.", bad.length) }) : null,
     el("div", { className: "scroll-x" }, [table]),
     sheetActions(
-      button("Скопировать для таблицы", () => copyText(tsv, "webapp.bands.copied")),
-      bad.length ? button(`Попросить указать ФИО · ${bad.length}`, async () => {
+      button(tx("Скопировать для таблицы"), () => copyText(tsv, "webapp.bands.copied")),
+      bad.length ? button(tx("Попросить указать ФИО · {0}", bad.length), async () => {
         try {
           const { told } = await api(`/concerts/${concert.id}/ask-names`, { method: "POST" });
-          toast(told ? `Бот попросил ${plural(told, "человека", "человек", "человек")} указать имя и фамилию` : "Все уже указали имя и фамилию");
+          toast(told ? tx("Бот попросил {0} указать имя и фамилию", plural(told, "человека", "человек", "человек")) : tx("Все уже указали имя и фамилию"));
         } catch (failure) {
-          toast(failureDetail(failure) || "Не получилось", true);
+          toast(failureDetail(failure) || tx("Не получилось"), true);
         }
       }, "btn secondary") : null,
       closeButton(),
@@ -3124,7 +3138,7 @@ async function concertStep(concert, step, body = {}) {
   try {
     await api(`/concerts/${concert.id}/${step}`, { method: "POST", body });
   } catch (failure) {
-    toast(failureDetail(failure) || "Не получилось", true);
+    toast(failureDetail(failure) || tx("Не получилось"), true);
     return false;
   }
   await render();
@@ -3132,9 +3146,9 @@ async function concertStep(concert, step, body = {}) {
 }
 
 function reviewRow(concert, application) {
-  const comment = input({ type: "text", maxlength: "200", placeholder: "Комментарий участникам" }, application.comment);
+  const comment = input({ type: "text", maxlength: "200", placeholder: tx("Комментарий участникам") }, application.comment);
   comment.hidden = !["rework", "rejected"].includes(application.status);
-  const choices = [["passed", "Прошёл"], ["rework", "Доработать"], ["rejected", "Не прошёл"]].map(([status, label]) => {
+  const choices = [["passed", tx("Прошёл")], ["rework", tx("Доработать")], ["rejected", tx("Не прошёл")]].map(([status, label]) => {
     const chip = button(label, () => concertStep(concert, "decision", { id: application.id, status, comment: comment.value.trim() }), `chip${application.status === status ? " on" : ""}`);
     chip.setAttribute("aria-pressed", String(application.status === status));
     return chip;
@@ -3142,7 +3156,7 @@ function reviewRow(concert, application) {
   comment.addEventListener("change", () => concertStep(concert, "decision", { id: application.id, status: application.status, comment: comment.value.trim() }));
   return el("div", { className: "review-row" }, [
     el("div", { className: "review-top" }, [
-      el("div", {}, [el("strong", { text: `«${application.title}»` }), el("div", { className: "meta", text: `${application.band_name} · ${application.people.length} чел.` })]),
+      el("div", {}, [el("strong", { text: `«${application.title}»` }), el("div", { className: "meta", text: tx("{0} · {1} чел.", application.band_name, application.people.length) })]),
       videoLink(application),
     ]),
     el("div", { className: "chips" }, choices),
@@ -3161,8 +3175,8 @@ function orderEditor(concert) {
     el("span", { className: "order-n", text: String(index + 1) }),
     el("div", {}, [el("strong", { text: `«${application.title}»` }), el("div", { className: "meta", text: application.band_name })]),
     el("div", { className: "order-move" }, [
-      Object.assign(button("↑", () => move(index, -1), "chip"), { disabled: index === 0, ariaLabel: "Выше" }),
-      Object.assign(button("↓", () => move(index, 1), "chip"), { disabled: index === ids.length - 1, ariaLabel: "Ниже" }),
+      Object.assign(button("↑", () => move(index, -1), "chip"), { disabled: index === 0, ariaLabel: tx("Выше") }),
+      Object.assign(button("↓", () => move(index, 1), "chip"), { disabled: index === ids.length - 1, ariaLabel: tx("Ниже") }),
     ]),
   ]));
 }
@@ -3178,38 +3192,38 @@ function adminStagePanel(concert) {
   const pending = concert.applications.filter((a) => ["review", "submitted"].includes(a.status)).length;
   if (concert.stage === "applications") {
     return el("section", { className: "card stage-panel" }, [
-      el("h2", { text: `Поданные номера · ${concert.applications.length}` }),
+      el("h2", { text: tx("Поданные номера · {0}", concert.applications.length) }),
       ...concert.applications.map((a) => numberLine(a)),
-      sheetActions(button("Закрыть приём и начать отбор", () => concertStep(concert, "stage", { stage: "review" }), "btn secondary")),
+      sheetActions(button(tx("Закрыть приём и начать отбор"), () => concertStep(concert, "stage", { stage: "review" }), "btn secondary")),
     ]);
   }
   if (concert.stage === "review") {
-    const publish = button(pending ? `Осталось решить: ${pending}` : "Опубликовать список прошедших", () => concertStep(concert, "publish"), "btn publish-btn");
+    const publish = button(pending ? tx("Осталось решить: {0}", pending) : tx("Опубликовать список прошедших"), () => concertStep(concert, "publish"), "btn publish-btn");
     publish.disabled = pending > 0;
     return el("section", { className: "card stage-panel" }, [
-      el("h2", {}, [`Отбор по видео · ${concert.applications.length - pending} из ${concert.applications.length}`]),
+      el("h2", {}, [tx("Отбор по видео · {0} из {1}", concert.applications.length - pending, concert.applications.length)]),
       ...concert.applications.map((a) => reviewRow(concert, a)),
-      el("div", { className: "summary sheet-note", text: "После публикации каждому придёт сообщение: прошёл номер или нет, с комментарием." }),
+      el("div", { className: "summary sheet-note", text: tx("После публикации каждому придёт сообщение: прошёл номер или нет, с комментарием.") }),
       sheetActions(publish),
     ]);
   }
   if (concert.stage === "published") {
     return el("section", { className: "card stage-panel" }, [
-      el("h2", {}, ["Порядок номеров"]),
+      el("h2", {}, [tx("Порядок номеров")]),
       ...orderEditor(concert),
-      el("div", { className: "summary sheet-note", text: "Порядок можно опубликовать заранее и поправить на генеральной — участники получат обновление. В день генеральной у всех сверху расписания будет плашка с порядком." }),
-      sheetActions(button("Опубликовать порядок", () => concertStep(concert, "order-publish"), "btn order-publish")),
+      el("div", { className: "summary sheet-note", text: tx("Порядок можно опубликовать заранее и поправить на генеральной — участники получат обновление. В день генеральной у всех сверху расписания будет плашка с порядком.") }),
+      sheetActions(button(tx("Опубликовать порядок"), () => concertStep(concert, "order-publish"), "btn order-publish")),
     ]);
   }
   if (concert.stage === "order") {
     return el("section", { className: "card stage-panel" }, [
-      el("h2", { text: `Порядок · ${concert.program.length}` }),
+      el("h2", { text: tx("Порядок · {0}", concert.program.length) }),
       ...orderEditor(concert),
-      el("div", { className: "summary sheet-note", text: "Порядок опубликован. Поменяли — нажмите «Сообщить об изменениях», придёт тем, чьё место сдвинулось." }),
-      sheetActions(button("Сообщить об изменениях", () => concertStep(concert, "order-publish"), "btn secondary order-publish")),
+      el("div", { className: "summary sheet-note", text: tx("Порядок опубликован. Поменяли — нажмите «Сообщить об изменениях», придёт тем, чьё место сдвинулось.") }),
+      sheetActions(button(tx("Сообщить об изменениях"), () => concertStep(concert, "order-publish"), "btn secondary order-publish")),
     ]);
   }
-  return el("section", { className: "card stage-panel" }, [el("h2", { text: `Программа · ${concert.program.length}` }), ...programList(concert)]);
+  return el("section", { className: "card stage-panel" }, [el("h2", { text: tx("Программа · {0}", concert.program.length) }), ...programList(concert)]);
 }
 
 function numberLine(application) {
@@ -3224,12 +3238,12 @@ function numberLine(application) {
 
 function concertDetail(concert, admin) {
   const actions = [];
-  if (concert.accepts && concert.my_bands) actions.push(button("Подать номер", () => openApplyForm(concert), "btn apply-btn"));
-  if (admin) actions.push(button("Список для ДСВР", () => openDsvrSheet(concert), `btn ${actions.length ? "secondary " : ""}dsvr-btn`));
+  if (concert.accepts && concert.my_bands) actions.push(button(tx("Подать номер"), () => openApplyForm(concert), "btn apply-btn"));
+  if (admin) actions.push(button(tx("Список для ДСВР"), () => openDsvrSheet(concert), `btn ${actions.length ? "secondary " : ""}dsvr-btn`));
   const mine = concert.applications;
   const myPlace = concert.order_published ? concert.program.findIndex((a) => a.mine) : -1;
   const sections = [
-    el("a", { className: "back-link", href: "#/concerts", text: "‹ Концерты" }),
+    el("a", { className: "back-link", href: "#/concerts", text: tx("‹ Концерты") }),
     el("section", { className: "card concert-hero" }, [
       el("div", { className: "meta", text: `${fullDate(concert.date)}, ${concert.time} · ${concert.location}` }),
       el("h2", { className: "band-title", text: concert.title }),
@@ -3243,20 +3257,20 @@ function concertDetail(concert, admin) {
     if (myPlace >= 0) {
       const item = concert.program[myPlace];
       sections.push(el("section", { className: "card my-place" }, [
-        el("div", { className: "meta", text: concert.dress ? `Генеральная — ${dressText(concert)}` : "Порядок на генеральной" }),
-        el("div", { className: "place-n", text: `${myPlace + 1}-й номер` }),
-        el("div", { text: `«${item.title}»${myPlace ? `, после «${concert.program[myPlace - 1].title}»` : ", открываете концерт"}` }),
+        el("div", { className: "meta", text: concert.dress ? tx("Генеральная — {0}", dressText(concert)) : tx("Порядок на генеральной") }),
+        el("div", { className: "place-n", text: tx("{0}-й номер", myPlace + 1) }),
+        el("div", { text: `«${item.title}»${myPlace ? tx(", после «{0}»", concert.program[myPlace - 1].title) : tx(", открываете концерт")}` }),
       ]));
     }
     sections.push(el("section", { className: "card" }, [
-      el("h2", { text: "Ваши номера" }),
+      el("h2", { text: tx("Ваши номера") }),
       ...(mine.length ? mine.map((a) => el("div", {}, [numberLine(a), a.comment ? el("div", { className: "review-comment", text: a.comment }) : null,
-        a.status === "rework" && concert.stage === "review" ? button("Отправить новое видео", () => openResubmitForm(concert, a), "btn secondary resubmit-btn") : null]))
-        : [el("div", { className: "empty-line", text: concert.accepts ? "Пока нет — подайте номер кнопкой выше." : "Вы не участвуете в этом концерте." })]),
+        a.status === "rework" && concert.stage === "review" ? button(tx("Отправить новое видео"), () => openResubmitForm(concert, a), "btn secondary resubmit-btn") : null]))
+        : [el("div", { className: "empty-line", text: concert.accepts ? tx("Пока нет — подайте номер кнопкой выше.") : tx("Вы не участвуете в этом концерте.") })]),
     ]));
     if (concert.program.length) {
       sections.push(el("section", { className: "card" }, [
-        el("h2", { text: concert.order_published ? "Порядок на генеральной" : `Прошли отбор · ${concert.program.length}` }),
+        el("h2", { text: concert.order_published ? tx("Порядок на генеральной") : tx("Прошли отбор · {0}", concert.program.length) }),
         ...programList(concert),
       ]));
     }
@@ -3279,11 +3293,11 @@ async function renderConcerts(screen, token) {
     return;
   }
   const tabs = ["upcoming", "applications", "history"];
-  const labels = { upcoming: "Ближайшие", applications: "Мои номера", history: "История" };
+  const labels = { upcoming: tx("Ближайшие"), applications: tx("Мои номера"), history: tx("История") };
   const active = tabs.includes(parts[2]) ? parts[2] : "upcoming";
   const data = await api("/concerts");
   if (token !== state.renderToken) return;
-  const subnav = el("nav", { className: "concert-nav", "aria-label": "Разделы концертов" }, tabs.map((tab) => {
+  const subnav = el("nav", { className: "concert-nav", "aria-label": tx("Разделы концертов") }, tabs.map((tab) => {
     const link = el("a", { href: `#/concerts/${tab}`, text: labels[tab] });
     if (tab === active) link.setAttribute("aria-current", "page");
     return link;
@@ -3291,24 +3305,24 @@ async function renderConcerts(screen, token) {
   let body = [];
   if (active === "upcoming") {
     body = [
-      admin ? el("div", { className: "actions toolbar" }, [button("Создать концерт", openCreateConcertForm, "btn create-concert")]) : null,
+      admin ? el("div", { className: "actions toolbar" }, [button(tx("Создать концерт"), openCreateConcertForm, "btn create-concert")]) : null,
       ...data.upcoming.map((item) => concertRow(item, admin)),
     ];
   } else if (active === "applications") {
     body = data.applications.length ? data.applications.map((item) => el("a", { className: "card concert-link", href: `#/concerts/c/${item.concert_id}` }, [
       el("div", { className: "meta", text: `${fullDate(item.concert_date)} · ${item.concert_title}` }),
       el("h3", { text: `«${item.title}»` }),
-      el("div", { className: "meta", text: `${item.band_name} · ${item.people.length} чел. · подал(а) ${item.by}` }),
+      el("div", { className: "meta", text: tx("{0} · {1} чел. · подал(а) {2}", item.band_name, item.people.length, item.by) }),
       numberStatus(item.status),
       item.comment ? el("div", { className: "review-comment", text: item.comment }) : null,
-    ])) : [notice("Вы пока не участвуете ни в одном номере. Подать номер можно в карточке концерта.")];
+    ])) : [notice(tx("Вы пока не участвуете ни в одном номере. Подать номер можно в карточке концерта."))];
   } else if (active === "history") {
     body = [
-      el("div", { className: "actions toolbar" }, [button("Добавить мероприятие", openAddEventForm, "btn add-event")]),
+      el("div", { className: "actions toolbar" }, [button(tx("Добавить мероприятие"), openAddEventForm, "btn add-event")]),
       ...(data.history.length ? [historySummary(data.history), ...data.history.map(historyCard)] : [notice(t("webapp.concerts.history_empty"))]),
     ];
   }
-  screen.replaceChildren(el("h2", { className: "screen-heading", text: "Концерты клуба" }), subnav, ...body.filter(Boolean));
+  screen.replaceChildren(el("h2", { className: "screen-heading", text: tx("Концерты клуба") }), subnav, ...body.filter(Boolean));
 }
 
 function renderMore(screen) {
@@ -3330,9 +3344,9 @@ function renderMore(screen) {
 function profileNameCard(me) {
   if (!me.registered || isFullName(`${me.first_name || ""} ${me.last_name || ""}`.trim())) return null;
   return el("section", { className: "card profile-warn" }, [
-    el("h2", { text: "Укажите имя и фамилию" }),
-    el("p", { text: "Сейчас в профиле не полное имя. В списки выступающих для ДСВР вносят только с именем и фамилией." }),
-    button("Исправить", () => openProfileForm(me)),
+    el("h2", { text: tx("Укажите имя и фамилию") }),
+    el("p", { text: tx("Сейчас в профиле не полное имя. В списки выступающих для ДСВР вносят только с именем и фамилией.") }),
+    button(tx("Исправить"), () => openProfileForm(me)),
   ]);
 }
 
@@ -3342,23 +3356,23 @@ function openProfileForm(me) {
   const group = input({ type: "text", maxlength: "12" }, me.study_group || "");
   const error = el("div", { className: "form-error" });
   const form = el("form", { className: "form" }, [
-    el("h2", {}, ["Имя и группа"]),
-    field("Имя", first), field("Фамилия", last), field("Учебная группа", group),
+    el("h2", {}, [tx("Имя и группа")]),
+    field(tx("Имя"), first), field(tx("Фамилия"), last), field(tx("Учебная группа"), group),
     error,
-    sheetActions(el("button", { className: "btn", type: "submit", text: "Сохранить" }), closeButton(t("webapp.form.cancel"))),
+    sheetActions(el("button", { className: "btn", type: "submit", text: tx("Сохранить") }), closeButton(t("webapp.form.cancel"))),
   ]);
   form.addEventListener("submit", async (event) => {
     event.preventDefault();
     const cap = (value) => value.trim().replace(/^./, (c) => c.toUpperCase());
     const values = [first.value, last.value].map(cap);
-    if (values.some((value) => value.length < 2)) { error.textContent = "Напишите и имя, и фамилию."; return; }
-    if (values.some(looksLikeGroup)) { error.textContent = "Похоже на учебную группу — её укажите в поле ниже."; return; }
-    if (!/^[\p{L}'’-]+$/u.test(values.join(""))) { error.textContent = "В имени и фамилии — только буквы."; return; }
-    if (!group.value.trim()) { error.textContent = "Укажите учебную группу."; return; }
+    if (values.some((value) => value.length < 2)) { error.textContent = tx("Напишите и имя, и фамилию."); return; }
+    if (values.some(looksLikeGroup)) { error.textContent = tx("Похоже на учебную группу — её укажите в поле ниже."); return; }
+    if (!/^[\p{L}'’-]+$/u.test(values.join(""))) { error.textContent = tx("В имени и фамилии — только буквы."); return; }
+    if (!group.value.trim()) { error.textContent = tx("Укажите учебную группу."); return; }
     await api("/me", { method: "PUT", body: { first_name: values[0], last_name: values[1], study_group: group.value.trim().toUpperCase() } });
     state.me = await loadMe();
     closeSheet();
-    toast("Профиль обновлён");
+    toast(tx("Профиль обновлён"));
     render();
   });
   openSheet([form]);
@@ -3373,33 +3387,33 @@ function looksLikeGroup(value) {
 function renderOnboarding(screen) {
   document.getElementById("meta").textContent = "";
   const ob = state.onboard || (state.onboard = { step: 1, first: "", last: "", group: "", path: "", code: "", band: "", role: "" });
-  const progress = el("div", { className: "steps", "aria-label": `Шаг ${Math.min(ob.step, 2)} из 2` }, [1, 2].map((n) => el("span", { className: n <= ob.step ? "on" : "" })));
+  const progress = el("div", { className: "steps", "aria-label": tx("Шаг {0} из 2", Math.min(ob.step, 2)) }, [1, 2].map((n) => el("span", { className: n <= ob.step ? "on" : "" })));
   if (ob.step === 1) {
     const first = input({ type: "text", maxlength: "40", autocomplete: "given-name", id: "ob-first" }, ob.first);
     const last = input({ type: "text", maxlength: "40", autocomplete: "family-name", id: "ob-last" }, ob.last);
-    const group = input({ type: "text", maxlength: "12", placeholder: L("Например, SE-2203", "e.g. SE-2203", "Мысалы, SE-2203"), id: "ob-group" }, ob.group);
+    const group = input({ type: "text", maxlength: "12", placeholder: tx("Например, SE-2203"), id: "ob-group" }, ob.group);
     const error = el("div", { className: "form-error" });
     const form = el("form", { className: "form onboarding" }, [
       languageSwitch(),
       progress,
       ob.invite ? el("div", { className: "invite-banner" }, [
-        el("span", { text: `${ob.invite.from} приглашает вас в коллектив` }), el("strong", { text: `«${ob.invite.band}»` }),
-        el("span", { text: "Сначала представьтесь — потом вступите в один шаг." }),
+        el("span", { text: tx("{0} приглашает вас в коллектив", ob.invite.from) }), el("strong", { text: `«${ob.invite.band}»` }),
+        el("span", { text: tx("Сначала представьтесь — потом вступите в один шаг.") }),
       ]) : null,
-      el("h2", { className: "ob-title", text: L("Как вас зовут?", "What is your name?", "Атыңыз кім?") }),
-      el("p", { className: "ob-lead", text: L("Имя и фамилия как в документах. По ним клуб подаёт списки выступающих в ДСВР — с ником или группой вместо имени вас не внесут.", "First and last name as in your documents. The club sends lists of performers to the student affairs office (ДСВР) by these names — a nickname or a group name will not be accepted.", "Құжаттағыдай атыңыз бен тегіңіз. Клуб өнер көрсетушілер тізімін ДСВР-ге осы бойынша тапсырады — лақап атпен не топ атымен тізімге енгізілмейді.") }),
-      field(L("Имя", "First name", "Аты"), first), field(L("Фамилия", "Last name", "Тегі"), last), field(L("Учебная группа", "Study group", "Оқу тобы"), group),
+      el("h2", { className: "ob-title", text: tx("Как вас зовут?") }),
+      el("p", { className: "ob-lead", text: tx("Имя и фамилия как в документах. По ним клуб подаёт списки выступающих в ДСВР — с ником или группой вместо имени вас не внесут.") }),
+      field(tx("Имя"), first), field(tx("Фамилия"), last), field(tx("Учебная группа"), group),
       error,
-      el("div", { className: "actions" }, [el("button", { className: "btn wide", type: "submit", text: L("Дальше", "Next", "Әрі қарай") })]),
+      el("div", { className: "actions" }, [el("button", { className: "btn wide", type: "submit", text: tx("Дальше") })]),
     ]);
     form.addEventListener("submit", (event) => {
       event.preventDefault();
       const cap = (value) => value.trim().replace(/^./, (c) => c.toUpperCase());
       const values = [first.value, last.value].map(cap);
-      if (values.some((value) => value.length < 2)) { error.textContent = "Напишите и имя, и фамилию."; return; }
-      if (values.some(looksLikeGroup)) { error.textContent = "Похоже на учебную группу. Её укажите в поле «Учебная группа», а здесь — имя и фамилию."; return; }
-      if (!/^[\p{L}'’-]+$/u.test(values.join(""))) { error.textContent = "В имени и фамилии — только буквы."; return; }
-      if (!group.value.trim()) { error.textContent = "Укажите учебную группу."; return; }
+      if (values.some((value) => value.length < 2)) { error.textContent = tx("Напишите и имя, и фамилию."); return; }
+      if (values.some(looksLikeGroup)) { error.textContent = tx("Похоже на учебную группу. Её укажите в поле «Учебная группа», а здесь — имя и фамилию."); return; }
+      if (!/^[\p{L}'’-]+$/u.test(values.join(""))) { error.textContent = tx("В имени и фамилии — только буквы."); return; }
+      if (!group.value.trim()) { error.textContent = tx("Укажите учебную группу."); return; }
       Object.assign(ob, { first: values[0], last: values[1], group: group.value.trim().toUpperCase(), step: 2 });
       render();
     });
@@ -3408,8 +3422,8 @@ function renderOnboarding(screen) {
   }
   if (ob.step === 2) {
     const error = el("div", { className: "form-error" });
-    const role = input({ type: "text", maxlength: "60", placeholder: "вокал, гитара, танец…", id: "ob-role" }, ob.role);
-    const back = button("Назад", () => { ob.step = 1; render(); }, "btn secondary");
+    const role = input({ type: "text", maxlength: "60", placeholder: tx("вокал, гитара, танец…"), id: "ob-role" }, ob.role);
+    const back = button(tx("Назад"), () => { ob.step = 1; render(); }, "btn secondary");
     async function finish(body) {
       try {
         const result = await api("/register", { method: "POST", body: { first_name: ob.first, last_name: ob.last, study_group: ob.group, instrument_role: role.value.trim(), language: appLanguage(), ...body } });
@@ -3419,18 +3433,18 @@ function renderOnboarding(screen) {
         state.me = await loadMe();
         render();
       } catch (failure) {
-        error.textContent = failureDetail(failure) || "Не получилось. Попробуйте ещё раз.";
+        error.textContent = failureDetail(failure) || tx("Не получилось. Попробуйте ещё раз.");
       }
     }
     if (ob.invite) {
-      const other = button("Не сейчас — выбрать другое", () => { ob.invite = null; render(); }, "link-btn");
+      const other = button(tx("Не сейчас — выбрать другое"), () => { ob.invite = null; render(); }, "link-btn");
       const form = el("form", { className: "form onboarding" }, [
         progress,
-        el("h2", { className: "ob-title", text: `Вступить в «${ob.invite.band}»?` }),
-        el("p", { className: "ob-lead", text: `${ob.invite.members}. Брони коллектива будут видны всем участникам, и записать репетицию может любой из вас. В составе появитесь, когда админ одобрит заявку.` }),
-        field("Ваша роль в коллективе", role),
+        el("h2", { className: "ob-title", text: tx("Вступить в «{0}»?", ob.invite.band) }),
+        el("p", { className: "ob-lead", text: tx("{0}. Брони коллектива будут видны всем участникам, и записать репетицию может любой из вас. В составе появитесь, когда админ одобрит заявку.", inviteMembers(ob.invite)) }),
+        field(tx("Ваша роль в коллективе"), role),
         error,
-        el("div", { className: "actions" }, [el("button", { className: "btn", type: "submit", text: "Вступить" }), back]),
+        el("div", { className: "actions" }, [el("button", { className: "btn", type: "submit", text: tx("Вступить") }), back]),
         other,
       ]);
       form.addEventListener("submit", (event) => {
@@ -3442,12 +3456,12 @@ function renderOnboarding(screen) {
       return;
     }
     const options = [
-      ["create", "Создать свой коллектив", "остальных позовёте ссылкой"],
-      ["solo", "Пока репетирую один", "коллектив можно создать или найти позже"],
-      ["code", "Присоединиться к коллективу", "по ссылке или коду от лидера"],
+      ["create", tx("Создать свой коллектив"), tx("остальных позовёте ссылкой")],
+      ["solo", tx("Пока репетирую один"), tx("коллектив можно создать или найти позже")],
+      ["code", tx("Присоединиться к коллективу"), tx("по ссылке или коду от лидера")],
     ];
     const extra = el("div", { className: "ob-extra" });
-    const code = input({ type: "text", maxlength: "12", placeholder: "Например, FDF02C31" }, ob.code);
+    const code = input({ type: "text", maxlength: "12", placeholder: tx("Например, FDF02C31") }, ob.code);
     const bandName = input({ type: "text", maxlength: "60" }, ob.band);
     const cards = options.map(([value, label, sub]) => {
       const radio = el("input", { type: "radio", name: "ob-path", value });
@@ -3456,25 +3470,25 @@ function renderOnboarding(screen) {
       return el("label", { className: "owner-opt ob-option" }, [radio, el("span", { className: "owner-name", text: label }), el("span", { className: "owner-extra", text: sub })]);
     });
     function showExtra() {
-      extra.replaceChildren(...(ob.path === "code" ? [field("Код от лидера коллектива", code), el("p", { className: "ob-lead", text: "Если лидер прислал ссылку — просто откройте её, код подставится сам." }), field("Ваша роль", role)]
-        : ob.path === "create" ? [field("Название коллектива", bandName), field("Ваша роль", role)] : []));
+      extra.replaceChildren(...(ob.path === "code" ? [field(tx("Код от лидера коллектива"), code), el("p", { className: "ob-lead", text: tx("Если лидер прислал ссылку — просто откройте её, код подставится сам.") }), field(tx("Ваша роль"), role)]
+        : ob.path === "create" ? [field(tx("Название коллектива"), bandName), field(tx("Ваша роль"), role)] : []));
     }
     showExtra();
     const form = el("form", { className: "form onboarding" }, [
       progress,
-      el("h2", { className: "ob-title", text: `${ob.first}, с кем репетируете?` }),
-      el("p", { className: "ob-lead", text: "Играете вместе — бронируйте от коллектива: время видно всем участникам, и записать может любой из вас." }),
+      el("h2", { className: "ob-title", text: tx("{0}, с кем репетируете?", ob.first) }),
+      el("p", { className: "ob-lead", text: tx("Играете вместе — бронируйте от коллектива: время видно всем участникам, и записать может любой из вас.") }),
       el("div", { className: "owner-list" }, cards),
       extra,
       error,
-      el("div", { className: "actions" }, [el("button", { className: "btn", type: "submit", text: "Готово" }), back]),
+      el("div", { className: "actions" }, [el("button", { className: "btn", type: "submit", text: tx("Готово") }), back]),
     ]);
     form.addEventListener("submit", (event) => {
       event.preventDefault();
       Object.assign(ob, { code: code.value, band: bandName.value, role: role.value });
-      if (!ob.path) { error.textContent = "Выберите один из вариантов."; return; }
-      if (ob.path === "code" && !code.value.trim()) { error.textContent = "Введите код от лидера коллектива."; return; }
-      if (ob.path === "create" && !bandName.value.trim()) { error.textContent = "Придумайте название коллектива."; return; }
+      if (!ob.path) { error.textContent = tx("Выберите один из вариантов."); return; }
+      if (ob.path === "code" && !code.value.trim()) { error.textContent = tx("Введите код от лидера коллектива."); return; }
+      if (ob.path === "create" && !bandName.value.trim()) { error.textContent = tx("Придумайте название коллектива."); return; }
       finish({ band_code: ob.path === "code" ? code.value : null, band_name: ob.path === "create" ? bandName.value.trim() : null });
     });
     screen.replaceChildren(form);
@@ -3484,12 +3498,12 @@ function renderOnboarding(screen) {
 
 function renderWelcome(screen) {
   const ob = state.onboard;
-  const go = button("Открыть расписание", () => { state.onboard = null; render(); });
+  const go = button(tx("Открыть расписание"), () => { state.onboard = null; render(); });
   screen.replaceChildren(el("section", { className: "card welcome" }, [
-    el("h2", { className: "ob-title", text: `Заявка отправлена, ${state.me.first_name}` }),
-    el("p", { className: "ob-lead pending-lead", text: "Админ клуба проверит имя и группу — обычно в течение дня. Когда одобрят, придёт сообщение в Telegram и откроется бронирование. Пока можно осмотреться." }),
-    el("p", { className: "ob-lead", text: ob && ob.created ? `Коллектив «${ob.joined}» появится, когда одобрят заявку, — тогда и пригласите остальных.`
-      : ob && ob.joined ? `В «${ob.joined}» вас добавят, когда одобрят заявку, — участникам придёт сообщение.` : "Коллектив можно создать или найти во вкладке «Коллективы» после одобрения." }),
+    el("h2", { className: "ob-title", text: tx("Заявка отправлена, {0}", state.me.first_name) }),
+    el("p", { className: "ob-lead pending-lead", text: tx("Админ клуба проверит имя и группу — обычно в течение дня. Когда одобрят, придёт сообщение в Telegram и откроется бронирование. Пока можно осмотреться.") }),
+    el("p", { className: "ob-lead", text: ob && ob.created ? tx("Коллектив «{0}» появится, когда одобрят заявку, — тогда и пригласите остальных.", ob.joined)
+      : ob && ob.joined ? tx("В «{0}» вас добавят, когда одобрят заявку, — участникам придёт сообщение.", ob.joined) : tx("Коллектив можно создать или найти во вкладке «Коллективы» после одобрения.") }),
     sheetActions(go),
   ]));
 }
@@ -3513,7 +3527,7 @@ function navIcon(name) {
 
 /* Role badge: tap (or hover on a computer) shows what the role allows. */
 function rolePermissions(role) {
-  if (role.is_system) return ["Все права в клубе"];
+  if (role.is_system) return [tx("Все права в клубе")];
   return (role.permissions || []).map(permissionLabel);
 }
 
@@ -3534,7 +3548,7 @@ function roleBadge(role) {
     closeRolePop();
     if (already) return;
     const info = el("div", { className: "role-info" }, [
-      el("div", { className: "role-info-head" }, [el("strong", { text: roleLabel(role) }), el("span", { text: role.group ? `только в группе «${role.group.title}»` : "во всём клубе" })]),
+      el("div", { className: "role-info-head" }, [el("strong", { text: roleLabel(role) }), el("span", { text: role.group ? tx("только в группе «{0}»", role.group.title) : tx("во всём клубе") })]),
       el("ul", {}, perms.map((text) => el("li", { text }))),
     ]);
     info.dataset.for = roleLabel(role);
@@ -3552,8 +3566,8 @@ function rolesRow(roles) {
 
 function bandsRow(person) {
   if (!person.bands || !person.bands.length) return null;
-  return el("div", { className: "row" }, [el("span", { text: "Коллективы" }),
-    el("span", { text: person.bands.map((b) => `${b.name} (${b.role}${b.lead ? ", лидер" : ""})`).join(", ") })]);
+  return el("div", { className: "row" }, [el("span", { text: tx("Коллективы") }),
+    el("span", { text: person.bands.map((b) => `${b.name} (${b.role}${b.lead ? tx(", лидер") : ""})`).join(", ") })]);
 }
 
 /* A name or @tag that opens the person's card. */
@@ -3576,12 +3590,12 @@ async function openPersonById(tid) {
 /* Role assignment: pick a person from the list, search on top. */
 async function openAssignForm(data, role) {
   const { users } = await api("/admin/users?status=approved");
-  const search = el("input", { type: "search", className: "assign-search", placeholder: "Имя, @тег или учебная группа", autocomplete: "off" });
+  const search = el("input", { type: "search", className: "assign-search", placeholder: tx("Имя, @тег или учебная группа"), autocomplete: "off" });
   const scope = el("select", { id: "role-scope" }, [
     el("option", { value: "", text: t("webapp.admin.roles.scope_club") }),
     ...(role.is_system ? [] : data.groups.map((group) => el("option", { value: String(group.id), text: group.title }))),
   ]);
-  const submit = el("button", { className: "btn", type: "submit", text: "Выберите человека" });
+  const submit = el("button", { className: "btn", type: "submit", text: tx("Выберите человека") });
   submit.disabled = true;
   const error = el("div", { className: "form-error" });
   let chosen = null;
@@ -3602,16 +3616,16 @@ async function openAssignForm(data, role) {
       if (!entry.row.hidden) shown += 1;
       entry.radio.disabled = already;
       entry.row.classList.toggle("blocked", already);
-      entry.note.textContent = [entry.u.telegram_username ? `@${entry.u.telegram_username}` : "без тега", entry.u.study_group, already ? "уже есть" : ""].filter(Boolean).join(" · ");
+      entry.note.textContent = [entry.u.telegram_username ? `@${entry.u.telegram_username}` : tx("без тега"), entry.u.study_group, already ? tx("уже есть") : ""].filter(Boolean).join(" · ");
       if (already && chosen === entry.u) chosen = null;
       entry.radio.checked = chosen === entry.u;
     }
     empty.hidden = shown > 0;
     submit.disabled = !chosen;
     const where = scope.value ? `: ${scope.selectedOptions[0].text}` : "";
-    submit.textContent = chosen ? `Выдать «${role.name}${where}» — ${personName(chosen)}` : "Выберите человека";
+    submit.textContent = chosen ? tx("Выдать «{0}{1}» — {2}", role.name, where, personName(chosen)) : tx("Выберите человека");
   }
-  const empty = el("div", { className: "empty-line", text: "Никого не нашлось. Человек должен сначала открыть приложение и зарегистрироваться." });
+  const empty = el("div", { className: "empty-line", text: tx("Никого не нашлось. Человек должен сначала открыть приложение и зарегистрироваться.") });
   search.addEventListener("input", refresh);
   scope.addEventListener("change", refresh);
   const form = el("form", { className: "form" }, [
@@ -3628,7 +3642,7 @@ async function openAssignForm(data, role) {
     try {
       await api("/admin/role-assignments", { method: "POST", body: { target: String(chosen.telegram_id), role_id: role.id, group_id: scope.value ? Number(scope.value) : null } });
     } catch (failure) {
-      error.textContent = failureDetail(failure) || "Не получилось выдать роль.";
+      error.textContent = failureDetail(failure) || tx("Не получилось выдать роль.");
       return;
     }
     closeSheet();
@@ -3641,7 +3655,7 @@ async function openAssignForm(data, role) {
 }
 
 /* Journal: every change in the club, filtered by kind of event, person or text. */
-const JOURNAL_TYPES = [["", "Все"], ["booking", "Брони"], ["member", "Состав"], ["band", "Коллективы"], ["role", "Роли"], ["user", "Заявки"], ["concert", "Концерты"], ["settings", "Настройки"]];
+const JOURNAL_TYPES = [["", N_("Все")], ["booking", N_("Брони")], ["member", N_("Состав")], ["band", N_("Коллективы")], ["role", N_("Роли")], ["user", N_("Заявки")], ["concert", N_("Концерты")], ["settings", N_("Настройки")]];
 const JOURNAL_LABEL = Object.fromEntries(JOURNAL_TYPES);
 
 function journalState() {
@@ -3661,8 +3675,8 @@ function journalDay(iso, today) {
   const day = iso.slice(0, 10);
   const yesterday = new Date(`${today}T12:00:00`);
   yesterday.setDate(yesterday.getDate() - 1);
-  if (day === today) return "Сегодня";
-  if (day === yesterday.toISOString().slice(0, 10)) return "Вчера";
+  if (day === today) return tx("Сегодня");
+  if (day === yesterday.toISOString().slice(0, 10)) return tx("Вчера");
   return fullDate(day);
 }
 
@@ -3671,7 +3685,7 @@ function journalRow(item) {
   return el("div", { className: `journal-row jt-${item.type}` }, [
     el("span", { className: "journal-time", text: item.at.slice(11, 16) }),
     el("div", {}, [
-      el("div", { className: "journal-text" }, [item.actor && item.actor.telegram_id ? personLink(item.actor) : el("strong", { text: item.actor ? item.actor.name : "Система" }), " ", ...parts]),
+      el("div", { className: "journal-text" }, [item.actor && item.actor.telegram_id ? personLink(item.actor) : el("strong", { text: item.actor ? item.actor.name : tx("Система") }), " ", ...parts]),
       el("span", { className: "journal-type", text: JOURNAL_LABEL[item.type] }),
     ]),
   ]);
@@ -3681,7 +3695,7 @@ async function journalView() {
   const js = journalState();
   const list = el("div", { className: "journal-list" });
   const chips = el("div", { className: "chips journal-types" });
-  const search = el("input", { type: "search", placeholder: "Имя, @тег, коллектив или слово", autocomplete: "off" });
+  const search = el("input", { type: "search", placeholder: tx("Имя, @тег, коллектив или слово"), autocomplete: "off" });
   search.value = js.q;
   const who = el("div", { className: "journal-person" });
   async function load() {
@@ -3691,12 +3705,12 @@ async function journalView() {
     if (js.person) params.set("person", String(js.person.telegram_id));
     const data = await api(`/admin/journal?${params}`);
     chips.replaceChildren(...JOURNAL_TYPES.map(([value, label]) => {
-      const chip = button(label, () => { js.type = value; load(); }, `chip${js.type === value ? " on" : ""}`);
+      const chip = button(tx(label), () => { js.type = value; load(); }, `chip${js.type === value ? " on" : ""}`);
       chip.setAttribute("aria-pressed", String(js.type === value));
       return chip;
     }));
-    who.replaceChildren(...(js.person ? [el("span", {}, ["Только с участием ", el("strong", { text: js.person.name })]),
-      button("Показать всех", () => { js.person = null; load(); }, "link-btn")] : []));
+    who.replaceChildren(...(js.person ? [el("span", {}, [tx("Только с участием "), el("strong", { text: js.person.name })]),
+      button(tx("Показать всех"), () => { js.person = null; load(); }, "link-btn")] : []));
     who.hidden = !js.person;
     const groups = [];
     for (const item of data.items) {
@@ -3705,7 +3719,7 @@ async function journalView() {
       groups[groups.length - 1].items.push(item);
     }
     list.replaceChildren(...(groups.length ? groups.map((g) => el("section", { className: "card journal-day" }, [el("h3", { text: g.day }), ...g.items.map(journalRow)]))
-      : [notice("Ничего не нашлось. Сбросьте фильтры.")]));
+      : [notice(tx("Ничего не нашлось. Сбросьте фильтры."))]));
   }
   let timer = null;
   search.addEventListener("input", () => { js.q = search.value; clearTimeout(timer); timer = setTimeout(load, 250); });
@@ -3717,15 +3731,15 @@ async function journalView() {
 function dressText(concert) {
   if (!concert.dress) return "";
   const sameDay = concert.dress === concert.date;
-  return `${sameDay ? "в день концерта" : fullDate(concert.dress)}, ${concert.dress_from}–${concert.dress_to}`;
+  return `${sameDay ? tx("в день концерта") : fullDate(concert.dress)}, ${concert.dress_from}–${concert.dress_to}`;
 }
 
 function dressLine(concert, admin) {
   if (concert.stage === "done") return null;
-  const text = concert.dress ? `Генеральная — ${dressText(concert)}` : "Генеральная — время пока не назначено";
+  const text = concert.dress ? tx("Генеральная — {0}", dressText(concert)) : tx("Генеральная — время пока не назначено");
   return el("div", { className: `dress-line${concert.dress ? "" : " unknown"}` }, [
-    el("span", { text: concert.dress || admin ? text : `${text}, придёт сообщение` }),
-    admin ? button(concert.dress ? "Перенести" : "Назначить", () => openDressForm(concert), "link-btn dress-btn") : null,
+    el("span", { text: concert.dress || admin ? text : tx("{0}, придёт сообщение", text) }),
+    admin ? button(concert.dress ? tx("Перенести") : tx("Назначить"), () => openDressForm(concert), "link-btn dress-btn") : null,
   ]);
 }
 
@@ -3735,34 +3749,34 @@ function openDressForm(concert) {
   const from = input({ type: "time", step: "900" }, concert.dress_from || shift(concert.time, -180));
   const to = input({ type: "time", step: "900" }, concert.dress_to || shift(concert.time, -60));
   const error = el("div", { className: "form-error" });
-  const before = button(`В день концерта, ${shift(concert.time, -180)}–${shift(concert.time, -60)}`, () => {
+  const before = button(tx("В день концерта, {0}–{1}", shift(concert.time, -180), shift(concert.time, -60)), () => {
     day.value = concert.date; from.value = shift(concert.time, -180); to.value = shift(concert.time, -60);
   }, "chip dress-quick");
   const passed = concert.applications.filter((a) => a.status === "passed");
   const people = new Set(passed.flatMap((a) => a.people.map((p) => p.id))).size;
   const form = el("form", { className: "form" }, [
-    el("h2", {}, [concert.dress ? "Перенести генеральную" : "Время генеральной"]),
+    el("h2", {}, [concert.dress ? tx("Перенести генеральную") : tx("Время генеральной")]),
     el("div", { className: "summary", text: `${concert.title}: ${fullDate(concert.date)}, ${concert.time} · ${concert.location}` }),
     el("div", { className: "chips" }, [before]),
-    field("День", day),
-    el("div", { className: "two" }, [field("С", from), field("До", to)]),
-    el("div", { className: "summary", text: people ? `Сообщение получат ${plural(people, "участник", "участника", "участников")} прошедших номеров.` : "Сообщение получат участники, когда номера пройдут отбор." }),
+    field(tx("День"), day),
+    el("div", { className: "two" }, [field(tx("С"), from), field(tx("До"), to)]),
+    el("div", { className: "summary", text: people ? tx("Сообщение получат {0} прошедших номеров.", plural(people, "участник", "участника", "участников")) : tx("Сообщение получат участники, когда номера пройдут отбор.") }),
     error,
-    sheetActions(el("button", { className: "btn", type: "submit", text: concert.dress ? "Перенести и уведомить" : "Назначить и уведомить" }), closeButton(t("webapp.form.cancel"))),
+    sheetActions(el("button", { className: "btn", type: "submit", text: concert.dress ? tx("Перенести и уведомить") : tx("Назначить и уведомить") }), closeButton(t("webapp.form.cancel"))),
   ]);
   form.addEventListener("submit", async (event) => {
     event.preventDefault();
-    if (!day.value || !from.value || !to.value) { error.textContent = "Укажите день и время."; return; }
-    if (from.value >= to.value) { error.textContent = "Конец генеральной — позже начала."; return; }
-    if (day.value === concert.date && to.value > concert.time) { error.textContent = `Генеральная должна закончиться до начала концерта (${concert.time}).`; return; }
+    if (!day.value || !from.value || !to.value) { error.textContent = tx("Укажите день и время."); return; }
+    if (from.value >= to.value) { error.textContent = tx("Конец генеральной — позже начала."); return; }
+    if (day.value === concert.date && to.value > concert.time) { error.textContent = tx("Генеральная должна закончиться до начала концерта ({0}).", concert.time); return; }
     try {
       await api(`/concerts/${concert.id}/dress`, { method: "POST", body: { dress: day.value, from: from.value, to: to.value } });
     } catch (failure) {
-      error.textContent = failureDetail(failure) || "Не получилось сохранить.";
+      error.textContent = failureDetail(failure) || tx("Не получилось сохранить.");
       return;
     }
     closeSheet();
-    toast("Время генеральной сохранено");
+    toast(tx("Время генеральной сохранено"));
     render();
   });
   openSheet([form]);
@@ -3772,9 +3786,9 @@ function scheduleLegendNew(data) {
   const hasSpecial = Object.keys(data.date_hours).length || data.day_closures.length;
   if (state.takeover) return null;
   return el("div", { className: "legend" }, [
-    el("span", { className: "legend-item" }, [el("span", { className: "swatch mine-swatch" }), "ваши"]),
-    el("span", { className: "legend-item" }, [el("span", { className: "swatch off-swatch" }), "нельзя забронировать"]),
-    hasSpecial ? el("span", { className: "legend-item" }, [el("span", { className: "hours-chip", text: "12:00–18:00" }), "особые часы"]) : null,
+    el("span", { className: "legend-item" }, [el("span", { className: "swatch mine-swatch" }), tx("ваши")]),
+    el("span", { className: "legend-item" }, [el("span", { className: "swatch off-swatch" }), tx("нельзя забронировать")]),
+    hasSpecial ? el("span", { className: "legend-item" }, [el("span", { className: "hours-chip", text: "12:00–18:00" }), tx("особые часы")]) : null,
   ]);
 }
 
@@ -3794,38 +3808,38 @@ function limitPlaque(status, selection, bandName, box, submit) {
   submit.textContent = t("webapp.form.submit");
   box.className = "limits";
   if (left >= need) {
-    box.replaceChildren(`Осталось на неделе: ${formatMinutes(left)} из ${formatMinutes(status.limit_minutes)}`);
+    box.replaceChildren(tx("Осталось на неделе: {0} из {1}", formatMinutes(left), formatMinutes(status.limit_minutes)));
     return;
   }
   const reset = nextMonday(selection.date);
-  const used = `Использовано ${formatMinutes(status.used_minutes)} из ${formatMinutes(status.limit_minutes)}`;
+  const used = tx("Использовано {0} из {1}", formatMinutes(status.used_minutes), formatMinutes(status.limit_minutes));
   if (status.can_exceed) {
     box.className = "limits limit-plaque warn";
     box.replaceChildren(
-      el("strong", { text: `Сверх лимита «${bandName}»` }),
-      el("span", { text: `${used} — с этой бронью станет ${formatMinutes(status.used_minutes + need)}. У вас есть право обходить лимит: бронь пройдёт, в журнале будет пометка «сверх лимита».` }),
+      el("strong", { text: tx("Сверх лимита «{0}»", bandName) }),
+      el("span", { text: tx("{0} — с этой бронью станет {1}. У вас есть право обходить лимит: бронь пройдёт, в журнале будет пометка «сверх лимита».", used, formatMinutes(status.used_minutes + need)) }),
     );
-    submit.textContent = "Записать сверх лимита";
+    submit.textContent = tx("Записать сверх лимита");
     return;
   }
   box.className = "limits limit-plaque stop";
   const parts = [
-    el("strong", { text: left <= 0 ? `У «${bandName}» закончился лимит на эту неделю` : `Не хватает лимита «${bandName}»` }),
-    el("span", { text: left <= 0 ? `${used}. Новый лимит — с понедельника, ${fullDate(reset)}.` : `Нужно ${formatMinutes(need)}, осталось ${formatMinutes(left)}. ${used}.` }),
+    el("strong", { text: left <= 0 ? tx("У «{0}» закончился лимит на эту неделю", bandName) : tx("Не хватает лимита «{0}»", bandName) }),
+    el("span", { text: left <= 0 ? tx("{0}. Новый лимит — с понедельника, {1}.", used, fullDate(reset)) : tx("Нужно {0}, осталось {1}. {2}.", formatMinutes(need), formatMinutes(left), used) }),
   ];
   if (left > 0) {
-    parts.push(button(`Сократить до ${formatMinutes(left)}`, () => {
+    parts.push(button(tx("Сократить до {0}", formatMinutes(left)), () => {
       state.selection = { ...selection, to: selection.from + left };
       closeSheet();
       renderSelectionBar();
       render().then(openBookingForm);
     }, "btn secondary limit-fix"));
   } else if (reset <= state.data.days[state.data.days.length - 1].date) {
-    parts.push(el("span", { className: "limit-next", text: `Понедельник ${shortDate(reset)} уже виден в расписании — можно выбрать время там.` }));
+    parts.push(el("span", { className: "limit-next", text: tx("Понедельник {0} уже виден в расписании — можно выбрать время там.", shortDate(reset)) }));
   }
   box.replaceChildren(...parts);
   submit.disabled = true;
-  submit.textContent = "Лимит исчерпан";
+  submit.textContent = tx("Лимит исчерпан");
 }
 
 // Anyone may open a person's card by name or @tag: to write to them about a rehearsal or a number.
@@ -3833,15 +3847,15 @@ function openPublicPerson(person) {
   const name = personName(person);
   const actions = [];
   if (person.telegram_username && person.telegram_id !== (state.me && state.me.telegram_id)) {
-    actions.push(button("Написать в Telegram", () => openTelegramUser(person.telegram_username)));
+    actions.push(button(tx("Написать в Telegram"), () => openTelegramUser(person.telegram_username)));
   }
   actions.push(closeButton());
   openSheet([
     el("h2", {}, [name]),
-    detailRow("Telegram", person.telegram_username ? `@${person.telegram_username}` : "нет @тега"),
+    detailRow("Telegram", person.telegram_username ? `@${person.telegram_username}` : tx("нет @тега")),
     detailRow(t("webapp.profile.study_group"), person.study_group),
     bandsRow(person),
-    person.telegram_username ? null : el("div", { className: "summary", text: "У человека нет @тега, написать напрямую нельзя. Можно через лидера коллектива." }),
+    person.telegram_username ? null : el("div", { className: "summary", text: tx("У человека нет @тега, написать напрямую нельзя. Можно через лидера коллектива.") }),
     sheetActions(...actions),
   ]);
 }
@@ -3853,10 +3867,10 @@ function linkRow(label, name, tid) {
 
 function mineText(program) {
   const mine = program.map((a, index) => ({ a, index })).filter(({ a }) => a.mine);
-  if (!mine.length) return `${program.length} номеров`;
-  if (mine.length > 1) return `Ваши номера: ${mine.map(({ a, index }) => `${index + 1}-й «${a.title}»`).join(", ")}`;
+  if (!mine.length) return tx("{0} номеров", program.length);
+  if (mine.length > 1) return tx("Ваши номера: {0}", mine.map(({ a, index }) => tx("{0}-й «{1}»", index + 1, a.title)).join(", "));
   const { a, index } = mine[0];
-  return `Вы ${index + 1}-й номер — «${a.title}»${index ? `, после «${program[index - 1].title}»` : ", открываете"}`;
+  return tx("Вы {0}-й номер — «{1}»{2}", index + 1, a.title, index ? tx(", после «{0}»", program[index - 1].title) : tx(", открываете"));
 }
 
 // On the day of a dress rehearsal everyone in the concert sees the running order at the top.
@@ -3865,16 +3879,16 @@ function dressBanner(data) {
   const concert = data.items[0];
   const place = concert.program.findIndex((a) => a.mine);
   const open = () => openSheet([
-    el("h2", { text: `Порядок · ${concert.title}` }),
-    el("div", { className: "summary", text: `Генеральная сегодня, ${concert.time}, ${concert.location}. Порядок может поменяться — придёт сообщение.` }),
+    el("h2", { text: tx("Порядок · {0}", concert.title) }),
+    el("div", { className: "summary", text: tx("Генеральная сегодня, {0}, {1}. Порядок может поменяться — придёт сообщение.", concert.time, concert.location) }),
     ...programList(concert),
     sheetActions(closeButton()),
   ]);
   const node = el("button", { type: "button", className: "dress-banner" }, [
-    el("span", { className: "dress-kicker", text: `Сегодня генеральная · ${concert.time} · ${concert.location}` }),
+    el("span", { className: "dress-kicker", text: tx("Сегодня генеральная · {0} · {1}", concert.time, concert.location) }),
     el("strong", { text: concert.title }),
     el("span", { text: mineText(concert.program) }),
-    el("span", { className: "dress-open", text: "Порядок номеров ›" }),
+    el("span", { className: "dress-open", text: tx("Порядок номеров ›") }),
   ]);
   node.addEventListener("click", open);
   return node;
@@ -3883,6 +3897,13 @@ function dressBanner(data) {
 
 /* ---------- round 7: waiting for approval, a short tour, bot messages in Telegram ---------- */
 
+// "5 members: Aruzhan, Timur, Aliya and 2 more", in the app's language.
+function inviteMembers(invite) {
+  const more = invite.member_count - invite.member_names.length;
+  const names = invite.member_names.join(", ") + (more > 0 ? tx(" и ещё {0}", more) : "");
+  return tx("{0}: {1}", plural(invite.member_count, "участник", "участника", "участников"), names);
+}
+
 function isPending() {
   return Boolean(state.me && state.me.registered && state.me.status === "pending");
 }
@@ -3890,41 +3911,41 @@ function isPending() {
 function appliedWhen(iso) {
   if (!iso) return "";
   const today = state.data ? state.data.today : new Date().toISOString().slice(0, 10);
-  return `${iso.slice(0, 10) === today ? "сегодня" : shortDate(iso.slice(0, 10))} в ${iso.slice(11, 16)}`;
+  return tx("{0} в {1}", iso.slice(0, 10) === today ? tx("сегодня") : shortDate(iso.slice(0, 10)), iso.slice(11, 16));
 }
 
 function pendingCard() {
   if (!isPending()) return null;
   return el("section", { className: "card pending-card" }, [
-    el("div", { className: "pending-head" }, [el("span", { className: "pending-dot", "aria-hidden": "true" }), el("strong", { text: "Заявка на рассмотрении" })]),
-    el("p", { text: "Админ клуба проверит имя и учебную группу — обычно в течение дня. Пока можно смотреть расписание. Бронировать и подавать номера — после одобрения, придёт сообщение в Telegram." }),
+    el("div", { className: "pending-head" }, [el("span", { className: "pending-dot", "aria-hidden": "true" }), el("strong", { text: tx("Заявка на рассмотрении") })]),
+    el("p", { text: tx("Админ клуба проверит имя и учебную группу — обычно в течение дня. Пока можно смотреть расписание. Бронировать и подавать номера — после одобрения, придёт сообщение в Telegram.") }),
     state.me.pending_band ? el("p", { className: "pending-band", text: state.me.pending_band.kind === "join"
-      ? `После одобрения вступите в «${state.me.pending_band.name}».` : `После одобрения создадим коллектив «${state.me.pending_band.name}».` }) : null,
+      ? tx("После одобрения вступите в «{0}».", state.me.pending_band.name) : tx("После одобрения создадим коллектив «{0}».", state.me.pending_band.name) }) : null,
     el("div", { className: "pending-meta" }, [
-      el("span", { text: `Подана ${appliedWhen(state.me.applied_at)} · ${state.me.first_name} ${state.me.last_name}, ${state.me.study_group}` }),
-      button("Исправить", () => openProfileForm(state.me), "link-btn"),
+      el("span", { text: tx("Подана {0} · {1} {2}, {3}", appliedWhen(state.me.applied_at), state.me.first_name, state.me.last_name, state.me.study_group) }),
+      button(tx("Исправить"), () => openProfileForm(state.me), "link-btn"),
     ]),
   ]);
 }
 
 // Tabs that need an approved member explain why they are closed.
 function lockedNotice() {
-  if (isPending()) return el("div", {}, [pendingCard(), notice("Этот раздел откроется, когда заявку одобрят.")]);
-  if (state.me && state.me.registered && state.me.status === "rejected") return notice("Заявку отклонили. Исправьте имя и группу в профиле — заявка уйдёт снова.", true);
+  if (isPending()) return el("div", {}, [pendingCard(), notice(tx("Этот раздел откроется, когда заявку одобрят."))]);
+  if (state.me && state.me.registered && state.me.status === "rejected") return notice(tx("Заявку отклонили. Исправьте имя и группу в профиле — заявка уйдёт снова."), true);
   return notice(t("webapp.select.hint_readonly"));
 }
 
 /* Tour: five stops, shown once after approval and again from the profile. */
 /* Tour: walks through the real screens; each step = screen, what to frame, title, text. Missing targets are skipped. */
 const TOUR = [
-  ["#/schedule", "td.free", "Запись на репетицию", "Нажмите на свободную ячейку — внизу появится «Записаться». Нажмите ячейку ниже в том же дне — время растянется."],
-  ["#/schedule", ".event:not(.staff):not(.mine)", "Чужая бронь", "Нажмите на неё — увидите, кто занял. Нужно это время — напишите в Telegram тому, кто записал, — кнопка прямо в карточке."],
-  ["#/schedule", "td.off", "Серая полоска", "Прошедшее время или часы, когда зал закрыт. Забронировать нельзя."],
-  ["#/schedule", ".my-strip", "Мои репетиции", "Ваши ближайшие брони. Нажмите — откроется карточка: перенести или отменить."],
-  ["#/concerts", ".concert-nav", "Концерты", "«Ближайшие» — подать номер с видео. «Мои номера» — результат отбора и место в порядке. «История» — выступления для соцGPA."],
-  ["#/bands", ".toolbar", "Коллективы", "Создайте свой или вступите по коду из приглашения. Бронь коллектива видят все его участники, записать может любой."],
-  ["#/me", ".reminder-chips, .notify", "Напоминания", "Включите «Сообщения от бота» — и он напомнит о репетиции накануне вечером или за пару часов, как удобнее."],
-  ["#/schedule", ".topbar .help-q", "Помощь", "На любом экране кнопка «?» откроет подсказку именно про этот экран — по шагам и со скриншотами. Тур можно повторить там же."],
+  ["#/schedule", "td.free", N_("Запись на репетицию"), N_("Нажмите на свободную ячейку — внизу появится «Записаться». Нажмите ячейку ниже в том же дне — время растянется.")],
+  ["#/schedule", ".event:not(.staff):not(.mine)", N_("Чужая бронь"), N_("Нажмите на неё — увидите, кто занял. Нужно это время — напишите в Telegram тому, кто записал, — кнопка прямо в карточке.")],
+  ["#/schedule", "td.off", N_("Серая полоска"), N_("Прошедшее время или часы, когда зал закрыт. Забронировать нельзя.")],
+  ["#/schedule", ".my-strip", N_("Мои репетиции"), N_("Ваши ближайшие брони. Нажмите — откроется карточка: перенести или отменить.")],
+  ["#/concerts", ".concert-nav", N_("Концерты"), N_("«Ближайшие» — подать номер с видео. «Мои номера» — результат отбора и место в порядке. «История» — выступления для соцGPA.")],
+  ["#/bands", ".toolbar", N_("Коллективы"), N_("Создайте свой или вступите по коду из приглашения. Бронь коллектива видят все его участники, записать может любой.")],
+  ["#/me", ".reminder-chips, .notify", N_("Напоминания"), N_("Включите «Сообщения от бота» — и он напомнит о репетиции накануне вечером или за пару часов, как удобнее.")],
+  ["#/schedule", ".topbar .help-q", N_("Помощь"), N_("На любом экране кнопка «?» откроет подсказку именно про этот экран — по шагам и со скриншотами. Тур можно повторить там же.")],
 ];
 
 let tourTimer = null;
@@ -3957,15 +3978,15 @@ async function startTour(step = 0) {
   if (step >= TOUR.length) return;
   stopTour();
   state.tourStep = step;
-  const [, selector, title, text] = TOUR[step];
+  const [, selector, title, text] = TOUR[step].map((part, index) => (index > 1 ? tx(part) : part));
   const phone = document.body;
   const target = firstVisible(selector);
   const fixed = Boolean(target.closest(".nav, .topbar"));
   if (!fixed) target.scrollIntoView({ block: "center" });
   const last = step === TOUR.length - 1;
   const hole = el("div", { className: "tour-hole" });
-  const next = button(last ? "Понятно" : "Дальше", () => (last ? stopTour() : startTour(step + 1)), "btn");
-  const skip = last ? null : button("Пропустить", stopTour, "link-btn");
+  const next = button(last ? tx("Понятно") : tx("Дальше"), () => (last ? stopTour() : startTour(step + 1)), "btn");
+  const skip = last ? null : button(tx("Пропустить"), stopTour, "link-btn");
   const tip = el("div", { className: "tour-tip", role: "dialog", "aria-label": title }, [
     el("div", { className: "tour-steps" }, TOUR.map((_, index) => el("span", { className: index === step ? "on" : "" }))),
     el("strong", { text: title }),
@@ -4008,7 +4029,7 @@ function syncHelpButton() {
   if (!bar) return;
   let ask = bar.querySelector(".help-q");
   if (!ask) {
-    ask = el("button", { className: "help-q", type: "button", "aria-label": "Помощь по этому экрану", text: "?" });
+    ask = el("button", { className: "help-q", type: "button", "aria-label": tx("Помощь по этому экрану"), text: "?" });
     ask.addEventListener("click", openHelpHere);
     bar.append(ask);
   }
@@ -4017,9 +4038,9 @@ function syncHelpButton() {
 
 function tourCard() {
   return el("section", { className: "card" }, [
-    el("h2", { text: "Как пользоваться" }),
-    el("p", { className: "meta", text: "Короткий тур: где расписание, концерты, коллективы и настройки." }),
-    sheetActions(button("Пройти тур", () => startTour(0), "btn secondary tour-start")),
+    el("h2", { text: tx("Как пользоваться") }),
+    el("p", { className: "meta", text: tx("Короткий тур: где расписание, концерты, коллективы и настройки.") }),
+    sheetActions(button(tx("Пройти тур"), () => startTour(0), "btn secondary tour-start")),
   ]);
 }
 
@@ -4030,41 +4051,41 @@ function tourCard() {
 /* ---------- round 8: help with screenshots ---------- */
 
 const HELP = [
-  ["book", "Как забронировать зал", [
-    "Откройте «Расписание» и нажмите на свободную ячейку.",
-    "Нужно дольше — нажмите на ячейку ниже в том же дне, выделение растянется.",
-    "Внизу появится панель — «Записаться», выберите коллектив или «лично».",
+  ["book", N_("Как забронировать зал"), [
+    N_("Откройте «Расписание» и нажмите на свободную ячейку."),
+    N_("Нужно дольше — нажмите на ячейку ниже в том же дне, выделение растянется."),
+    N_("Внизу появится панель — «Записаться», выберите коллектив или «лично»."),
   ]],
-  ["limit", "Сколько можно бронировать", [
-    "У коллектива недельный лимит часов. Остаток видно в форме записи и в карточке коллектива.",
-    "Если лимит закончился, форма подскажет, с какого дня он обновится.",
+  ["limit", N_("Сколько можно бронировать"), [
+    N_("У коллектива недельный лимит часов. Остаток видно в форме записи и в карточке коллектива."),
+    N_("Если лимит закончился, форма подскажет, с какого дня он обновится."),
   ]],
-  ["mine", "Изменить или отменить свою бронь", [
-    "Свои брони — зелёные, они же над сеткой в «Мои репетиции». Жёлтые — события клуба: генеральные, уборка, закрытый зал.",
-    "Нажмите на бронь → «Изменить» (время, коллектив, песня) или «Отменить».",
+  ["mine", N_("Изменить или отменить свою бронь"), [
+    N_("Свои брони — зелёные, они же над сеткой в «Мои репетиции». Жёлтые — события клуба: генеральные, уборка, закрытый зал."),
+    N_("Нажмите на бронь → «Изменить» (время, коллектив, песня) или «Отменить»."),
   ]],
-  ["contact", "Хочу чужое время", [
-    "Нажмите на чужую бронь → «Написать в Telegram» — договоритесь напрямую.",
-    "Пишете тому, кто записал, — он отвечает за эту репетицию.",
-    "Договорились — он сам перенесёт свою бронь.",
+  ["contact", N_("Хочу чужое время"), [
+    N_("Нажмите на чужую бронь → «Написать в Telegram» — договоритесь напрямую."),
+    N_("Пишете тому, кто записал, — он отвечает за эту репетицию."),
+    N_("Договорились — он сам перенесёт свою бронь."),
   ]],
-  ["bands", "Коллектив", [
-    "«Коллективы» → создайте свой или вступите по ссылке от лидера.",
-    "Бронь от коллектива видят все участники, записать может любой из вас.",
-    "Позвать людей — «Пригласить», ссылку можно переслать в чат.",
+  ["bands", N_("Коллектив"), [
+    N_("«Коллективы» → создайте свой или вступите по ссылке от лидера."),
+    N_("Бронь от коллектива видят все участники, записать может любой из вас."),
+    N_("Позвать людей — «Пригласить», ссылку можно переслать в чат."),
   ]],
-  ["concerts", "Концерты и номера", [
-    "«Концерты» → концерт → «Подать номер»: состав и ссылка на видео.",
-    "Дальше отбор: статус номера и комментарий видно в карточке и приходят сообщением.",
-    "Прошёл — после публикации порядка увидите свой номер по счёту, в день генеральной — плашку сверху.",
+  ["concerts", N_("Концерты и номера"), [
+    N_("«Концерты» → концерт → «Подать номер»: состав и ссылка на видео."),
+    N_("Дальше отбор: статус номера и комментарий видно в карточке и приходят сообщением."),
+    N_("Прошёл — после публикации порядка увидите свой номер по счёту, в день генеральной — плашку сверху."),
   ]],
-  ["history", "История для соцGPA", [
-    "«Концерты» → «История»: концерты клуба появляются сами.",
-    "Другие мероприятия добавьте вручную, можно с фото. «Скопировать списком» — для заявки на соцGPA.",
+  ["history", N_("История для соцGPA"), [
+    N_("«Концерты» → «История»: концерты клуба появляются сами."),
+    N_("Другие мероприятия добавьте вручную, можно с фото. «Скопировать списком» — для заявки на соцGPA."),
   ]],
-  ["notify", "Уведомления", [
-    "«Профиль» → «Уведомления в Telegram»: когда напоминать о репетиции.",
-    "Если зал займут и вашу репетицию сократят или отменят — сообщение придёт всегда.",
+  ["notify", N_("Уведомления"), [
+    N_("«Профиль» → «Уведомления в Telegram»: когда напоминать о репетиции."),
+    N_("Если зал займут и вашу репетицию сократят или отменят — сообщение придёт всегда."),
   ]],
 ];
 
@@ -4073,22 +4094,22 @@ function renderHelp(screen) {
   const sections = HELP.map(([key, title, steps], index) => {
     const shot = typeof HELP_SHOTS !== "undefined" && HELP_SHOTS[key];
     const node = el("details", { className: "card help-item" }, [
-      el("summary", { text: title }),
-      el("ol", {}, steps.map((text) => el("li", { text }))),
-      shot ? el("img", { className: "help-shot", src: shot, alt: `Экран: ${title}`, loading: "lazy" }) : null,
+      el("summary", { text: tx(title) }),
+      el("ol", {}, steps.map((text) => el("li", { text: tx(text) }))),
+      shot ? el("img", { className: "help-shot", src: shot, alt: tx("Экран: {0}", tx(title)), loading: "lazy" }) : null,
     ]);
     if (key === (state.helpTopic || "book")) node.open = true;
     return node;
   });
   screen.replaceChildren(
-    el("a", { className: "back-link", href: state.helpFrom || "#/me", text: state.helpFrom ? "‹ Назад" : "‹ Профиль" }),
-    el("h2", { className: "screen-heading" }, ["Помощь"]),
-    el("div", { className: "help-top" }, [button("Пройти тур по экранам", () => startTour(0), "btn secondary tour-start")]),
+    el("a", { className: "back-link", href: state.helpFrom || "#/me", text: state.helpFrom ? tx("‹ Назад") : tx("‹ Профиль") }),
+    el("h2", { className: "screen-heading" }, [tx("Помощь")]),
+    el("div", { className: "help-top" }, [button(tx("Пройти тур по экранам"), () => startTour(0), "btn secondary tour-start")]),
     ...sections,
     el("section", { className: "card help-ask" }, [
-      el("strong", { text: "Не нашёл ответа?" }),
-      el("p", { className: "meta", text: "Напишите админу клуба — ответит в Telegram." }),
-      sheetActions(button("Написать админу", () => openTelegramUser("daniyar_o"))),
+      el("strong", { text: tx("Не нашёл ответа?") }),
+      el("p", { className: "meta", text: tx("Напишите админу клуба — ответит в Telegram.") }),
+      sheetActions(button(tx("Написать админу"), () => openTelegramUser("daniyar_o"))),
     ]),
   );
 }
@@ -4101,24 +4122,24 @@ function scrollHelpTopic() {
 }
 
 function helpCard() {
-  const help = el("a", { className: "btn help-link", href: "#/me/help", text: L("Помощь", "Help", "Анықтама") });
+  const help = el("a", { className: "btn help-link", href: "#/me/help", text: tx("Помощь") });
   return el("section", { className: "card" }, [
-    el("h2", { text: L("Как пользоваться", "How to use the app", "Қалай пайдалану") }),
-    el("div", { className: "actions" }, [help, button(L("Пройти тур", "Take the tour", "Турдан өту"), () => startTour(0), "btn secondary tour-start")]),
+    el("h2", { text: tx("Как пользоваться") }),
+    el("div", { className: "actions" }, [help, button(tx("Пройти тур"), () => startTour(0), "btn secondary tour-start")]),
   ]);
 }
 
 // Under someone else's booking: agree directly in Telegram, the owner moves the booking.
 function contactNote(item) {
   if (item.is_mine || item.can_manage || item.purpose === "staff") return null;
-  if (item.responsible_username) return el("div", { className: "summary contact-note", text: "Нужно это время? Напишите тому, кто записал, — договоритесь, и он сам перенесёт бронь." });
+  if (item.responsible_username) return el("div", { className: "summary contact-note", text: tx("Нужно это время? Напишите тому, кто записал, — договоритесь, и он сам перенесёт бронь.") });
   if (item.contact_alt) {
     return el("div", { className: "summary contact-note" }, [
-      "У того, кто записал, нет @тега. Напишите другому участнику коллектива — ",
+      tx("У того, кто записал, нет @тега. Напишите другому участнику коллектива — "),
       personLink(item.contact_alt), ".",
     ]);
   }
-  return el("div", { className: "summary contact-note", text: "У того, кто записал, нет @тега, и в коллективе ни у кого его нет. Спросите в общем чате клуба." });
+  return el("div", { className: "summary contact-note", text: tx("У того, кто записал, нет @тега, и в коллективе ни у кого его нет. Спросите в общем чате клуба.") });
 }
 
 
@@ -4127,7 +4148,7 @@ function contactNote(item) {
 const fmtHours = (m) => fmtMin(m);
 
 function historyModeSwitch() {
-  return el("div", { className: "segments history-mode" }, [["journal", "Действия"], ["hours", "Часы"]].map(([mode, label]) => {
+  return el("div", { className: "segments history-mode" }, [["journal", tx("Действия")], ["hours", tx("Часы")]].map(([mode, label]) => {
     const active = (state.historyMode || "journal") === mode;
     const node = el("button", { type: "button", className: `segment${active ? " active" : ""}`, text: label });
     node.addEventListener("click", () => { state.historyMode = mode; render(); });
@@ -4143,19 +4164,19 @@ async function hoursView() {
     node.disabled = disabled;
     return node;
   };
-  const label = offset === 0 ? "Эта неделя" : offset === -1 ? "Прошлая неделя" : `${-offset} недели назад`;
+  const label = offset === 0 ? tx("Эта неделя") : offset === -1 ? tx("Прошлая неделя") : tx("{0} недели назад", -offset);
   const head = el("div", { className: "hours-week" }, [
     step(-1, "‹", offset <= -3),
-    el("div", {}, [el("strong", { text: label }), el("div", { className: "meta", text: `${data.from}–${data.to}${offset === 0 ? " · вместе с будущими бронями" : ""}` })]),
+    el("div", {}, [el("strong", { text: label }), el("div", { className: "meta", text: `${data.from}–${data.to}${offset === 0 ? tx(" · вместе с будущими бронями") : ""}` })]),
     step(1, "›", offset >= 0),
   ]);
   const average = data.rows.length ? data.total_minutes / data.rows.length : 0;
   const summary = el("div", { className: "hours-summary" }, data.rows.length
-    ? [`Всего ${fmtHours(data.total_minutes)} · ${plural(data.rows.length, "человек", "человека", "человек")} · в среднем ${fmtHours(Math.round(average / 30) * 30 || 30)}`]
-    : ["За эту неделю броней нет."]);
+    ? [tx("Всего {0} · {1} · в среднем {2}", fmtHours(data.total_minutes), plural(data.rows.length, "человек", "человека", "человек"), fmtHours(Math.round(average / 30) * 30 || 30))]
+    : [tx("За эту неделю броней нет.")]);
   const rows = data.rows.map((row) => {
     const parts = [plural(row.bookings.length, "бронь", "брони", "броней")];
-    if (row.personal_minutes) parts.push(`личные ${fmtHours(row.personal_minutes)}`);
+    if (row.personal_minutes) parts.push(tx("личные {0}", fmtHours(row.personal_minutes)));
     for (const band of row.bands) parts.push(`${band.name} ${fmtHours(band.minutes)}`);
     const many = average && row.minutes >= 2 * average && data.rows.length > 2;
     const node = el("button", { type: "button", className: "hours-row" }, [
@@ -4164,8 +4185,8 @@ async function hoursView() {
         el("strong", { className: `hours-total${many ? " many" : ""}`, text: fmtHours(row.minutes) }),
       ]),
       el("div", { className: "meta", text: parts.join(" · ") }),
-      many ? el("div", { className: "hours-flag", text: `В ${Math.round(row.minutes / average)} раза больше среднего` }) : null,
-      ...row.full_bands.map((name) => el("div", { className: "hours-flag", text: `У «${name}» лимит недели исчерпан, а личных броней — ${fmtHours(row.personal_minutes)}` })),
+      many ? el("div", { className: "hours-flag", text: tx("В {0} раза больше среднего", Math.round(row.minutes / average)) }) : null,
+      ...row.full_bands.map((name) => el("div", { className: "hours-flag", text: tx("У «{0}» лимит недели исчерпан, а личных броней — {1}", name, fmtHours(row.personal_minutes)) })),
     ]);
     node.addEventListener("click", () => openHoursPerson(row, label));
     return node;
@@ -4174,7 +4195,7 @@ async function hoursView() {
 }
 
 function openHoursPerson(row, weekLabel) {
-  const weeks = ["эта", "прошлая", "2 нед. назад", "3 нед. назад"];
+  const weeks = [tx("эта"), tx("прошлая"), tx("2 нед. назад"), tx("3 нед. назад")];
   openSheet([
     el("h2", { text: row.name }),
     el("div", { className: "summary", text: `${weekLabel}: ${fmtHours(row.minutes)}` }),
@@ -4182,11 +4203,11 @@ function openHoursPerson(row, weekLabel) {
       el("span", { text: `${shortDate(b.date)} ${b.from}–${b.to}` }),
       el("span", { text: `${b.owner}${b.song ? ` · «${b.song}»` : ""}` }),
     ])),
-    el("h3", { className: "hours-sub", text: "По неделям" }),
+    el("h3", { className: "hours-sub", text: tx("По неделям") }),
     el("div", { className: "hours-weeks" }, row.weeks.map((m, i) => el("div", {}, [el("strong", { text: m ? fmtHours(m) : "—" }), el("span", { text: weeks[i] })]))),
     sheetActions(
-      button("Профиль", () => openPersonById(row.telegram_id), "btn"),
-      row.telegram_username ? button("Написать", () => openTelegramUser(row.telegram_username), "btn secondary") : null,
+      button(tx("Профиль"), () => openPersonById(row.telegram_id), "btn"),
+      row.telegram_username ? button(tx("Написать"), () => openTelegramUser(row.telegram_username), "btn secondary") : null,
       closeButton(),
     ),
   ]);

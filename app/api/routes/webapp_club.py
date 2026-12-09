@@ -100,20 +100,13 @@ async def invite(code: str, identity: WebAppIdentity = Depends(webapp_identity),
     members = sorted(band.members, key=lambda item: (not item.is_owner, item.id))
     leader = next((item.user for item in members if item.is_owner), None)
     names = [item.user.first_name or display_name(item.user) for item in members]
-    more = len(names) - 3
-    listed = ", ".join(names[:3]) + (f" и ещё {more}" if more > 0 else "")
-    return {
+    return {  # the app says "5 members: A, B, C and 2 more" in its own language
         "code": band.invite_code,
         "band": band.name,
         "from": display_name(leader) if leader is not None else None,
-        "members": f"{_members_word(len(names))}: {listed}",
+        "member_count": len(names),
+        "member_names": names[:3],
     }
-
-
-def _members_word(n: int) -> str:
-    mod10, mod100 = n % 10, n % 100
-    word = "участник" if mod10 == 1 and mod100 != 11 else "участника" if 2 <= mod10 <= 4 and not 12 <= mod100 <= 14 else "участников"
-    return f"{n} {word}"
 
 
 @router.get("/recent-songs")

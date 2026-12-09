@@ -39,7 +39,10 @@ Two processes share one codebase and talk over HTTP + Redis:
   `waitlist*`, `bands*` for the signed-in member). Those routes authenticate with the
   signed `X-Telegram-Init-Data` header via `api/webapp_auth.py` (`core/telegram_auth.py` validates it; use
   `fresh_webapp_user`, 1 h max age, for anything that mutates) and take their strings from the `webapp.*` keys of
-  `app/locales/*.json`. Data the client shows is language-neutral: the API sends `owner_kind` (`band|personal|staff`) / `owner_person`,
+  `app/locales/*.json`. The words `app.js` writes itself are Russian inside `tx("…{0}…", value)`; the Russian text is the key
+  `webapp.tx.<text>` (ru maps it to itself, en/kz translate it, placeholders kept). Texts kept in constants are marked `N_("…")` and
+  shown with `tx(value)`; `plural()` looks up `webapp.tx.<one|few|many>` (en `one|many`, kz one form). `tests/test_webapp_translations.py`
+  fails on a `tx`/`N_`/plural text without a translation and on translations nothing uses any more. Data the client shows is language-neutral: the API sends `owner_kind` (`band|personal|staff`) / `owner_person`,
   `actor_is_system` and structured history reasons (`reason_code`, `reason_by`, `reason_title`) next to the Russian text (which the bot and
   Sheets use), and `app.js` builds the label from `webapp.label.*`. Errors carry a code: `services/errors.describe_error` maps the English
   message of a `ServiceError` to `{"detail", "code", "params"}` (`main.py` handler); the client shows `webapp.error.code.<code>`. A new
