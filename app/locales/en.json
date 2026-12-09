@@ -570,7 +570,6 @@
   "webapp.tx.Бронь от коллектива видят все участники, записать может любой из вас.": "All members see the band's bookings, and any of you can book.",
   "webapp.tx.Бронь перейдёт коллективу «{0}»: {1} спишется с его лимита и вернётся коллективу «{2}». Участникам обоих придёт сообщение.": "The booking moves to “{0}”: {1} comes off its limit and goes back to “{2}”. Members of both will get a message.",
   "webapp.tx.Бронь перейдёт коллективу «{0}»: {1} спишется с его недельного лимита. Участникам придёт сообщение.": "The booking moves to “{0}”: {1} comes off its weekly limit. The members will get a message.",
-  "webapp.tx.Бронь станет твоей личной репетицией. Коллективу «{0}» вернётся {1} лимита, его участникам придёт сообщение.": "The booking becomes your personal rehearsal. “{0}” gets {1} of its limit back; its members will get a message.",
   "webapp.tx.В {0} раза больше среднего": "{0}× the average",
   "webapp.tx.В «{0}» вас добавят, когда одобрят заявку, — участникам придёт сообщение.": "You'll be added to “{0}” once your application is approved — the members will get a message.",
   "webapp.tx.В день концерта, {0}–{1}": "On the concert day, {0}–{1}",
@@ -970,5 +969,6 @@
   "webapp.tx.{0}: {1}": "{0}: {1}",
   "webapp.tx.лидер": "leader",
   "webapp.tx.участник": "member",
-  "webapp.tx.админ клуба": "club admin"
+  "webapp.tx.админ клуба": "club admin",
+  "webapp.tx.Бронь станет вашей личной репетицией. Коллективу «{0}» вернётся {1} лимита, его участникам придёт сообщение.": "The booking becomes your personal rehearsal. “{0}” gets {1} of its limit back; its members will get a message."
 }

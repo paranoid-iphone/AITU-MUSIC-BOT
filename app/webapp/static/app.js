@@ -1072,7 +1072,7 @@ async function openEditForm(item) {
     const from = ownerInputs.find((entry) => entry.key === currentKey);
     const time = formatMinutes(minutes);
     if (ownerChoice === currentKey) ownerNote.textContent = "";
-    else if (ownerChoice === PERSONAL) ownerNote.textContent = tx("Бронь станет твоей личной репетицией. Коллективу «{0}» вернётся {1} лимита, его участникам придёт сообщение.", from.option.label, time);
+    else if (ownerChoice === PERSONAL) ownerNote.textContent = tx("Бронь станет вашей личной репетицией. Коллективу «{0}» вернётся {1} лимита, его участникам придёт сообщение.", from.option.label, time);
     else if (currentKey === PERSONAL) ownerNote.textContent = tx("Бронь перейдёт коллективу «{0}»: {1} спишется с его недельного лимита. Участникам придёт сообщение.", target.option.label, time);
     else ownerNote.textContent = tx("Бронь перейдёт коллективу «{0}»: {1} спишется с его лимита и вернётся коллективу «{2}». Участникам обоих придёт сообщение.", target.option.label, time, from.option.label);
   }
