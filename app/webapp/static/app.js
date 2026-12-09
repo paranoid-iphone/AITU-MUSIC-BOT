@@ -2183,7 +2183,9 @@ function concertCard(title, iso, details, status) {
   ]);
 }
 
-const HELP_SHOTS = {book: "/webapp/static/help/book.jpg", limit: "/webapp/static/help/limit.jpg", mine: "/webapp/static/help/mine.jpg", contact: "/webapp/static/help/contact.jpg", bands: "/webapp/static/help/bands.jpg", concerts: "/webapp/static/help/concerts.jpg", history: "/webapp/static/help/history.jpg", notify: "/webapp/static/help/notify.jpg"};
+// Screens of the app in each language (made with a demo club; the frame comes from .help-shot).
+const HELP_SHOTS = ["book", "limit", "mine", "contact", "bands", "concerts", "history", "notify"];
+const helpShot = (key) => (HELP_SHOTS.includes(key) ? `/webapp/static/help/${appLanguage()}/${key}.jpg` : null);
 
 /* ---------- helpers the mockup's test server provided ---------- */
 
@@ -3975,7 +3977,7 @@ const HELP = [
 function renderHelp(screen) {
   document.getElementById("meta").textContent = "";
   const sections = HELP.map(([key, title, steps], index) => {
-    const shot = typeof HELP_SHOTS !== "undefined" && HELP_SHOTS[key];
+    const shot = helpShot(key);
     const node = el("details", { className: "card help-item" }, [
       el("summary", { text: tx(title) }),
       el("ol", {}, steps.map((text) => el("li", { text: tx(text) }))),

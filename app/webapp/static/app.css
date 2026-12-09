@@ -567,6 +567,7 @@ body:has(.onboarding) #screen { padding-bottom: 24px; }
 .stepper li:first-child::before { display: none; }
 .stepper .dot { position: relative; z-index: 1; width: 14px; height: 14px; border-radius: 50%; border: 2px solid var(--line); background: var(--bg); }
 .stepper strong { color: var(--text); font-size: 12px; font-weight: 600; }
+.stepper li > span:last-child { max-width: 100%; font-size: 10.5px; line-height: 1.25; overflow-wrap: anywhere; } /* "прошедших" next to "ген. 14:00" on a narrow phone */
 .stepper li.past .dot { border-color: var(--accent); background: var(--accent); }
 .stepper li.past::before, .stepper li.now::before { background: var(--accent); }
 .stepper li.now .dot { border-color: var(--accent); box-shadow: 0 0 0 4px color-mix(in srgb, var(--accent) 22%, transparent); }

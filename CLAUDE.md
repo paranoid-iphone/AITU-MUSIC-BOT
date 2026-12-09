@@ -48,7 +48,8 @@ Two processes share one codebase and talk over HTTP + Redis:
   message of a `ServiceError` to `{"detail", "code", "params"}` (`main.py` handler); the client shows `webapp.error.code.<code>`. A new
   user-facing error message needs an entry in `_FIXED_MESSAGES` / `_NUMBERED_MESSAGES` and the three locale keys, or it stays English
   (`tests/test_error_codes.py` catches reworded messages and missing translations). `app.js` shows a thin loading bar for slow calls, sends
-  identical in-flight writes once (double tap) and turns a 401 into "session expired" (`loadFailureText`). The bot sets the chat menu button to the Mini App on startup (`bot/menu_button.py`). A middleware hides everything but
+  identical in-flight writes once (double tap) and turns a 401 into "session expired" (`loadFailureText`). The Help screen's pictures are `app/webapp/static/help/<lang>/<topic>.jpg`, real screens of a demo club; retake them after
+  visible UI changes with `bash scripts/help_shots/run.sh` (frozen 14:30 clock, needs Node + Playwright and Pillow). The bot sets the chat menu button to the Mini App on startup (`bot/menu_button.py`). A middleware hides everything but
   `/webapp/*` and `/health` from requests carrying `X-Forwarded-Host` (i.e. coming through the ngrok tunnel).
 - **Bot** (`app/bot/`): never touches the DB. It calls the backend through `BackendClient` (`api_client.py`), which turns
   HTTP errors into `RuntimeError(detail)`. Feature routers (`handlers_planning/repeat/move/waitlist`) are included
