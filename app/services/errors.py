@@ -103,6 +103,29 @@ _FIXED_MESSAGES = (
     ("role_needs_approval", "User must be approved to receive a role"),
     ("admin_role_club_wide", "The admin role applies to the whole club"),
     ("admin_role_admins_only", "Only an admin can assign or revoke the admin role"),
+    # concerts
+    ("concert_not_found", "Concert not found"),
+    ("application_not_found", "Application not found"),
+    ("applications_closed", "Applications for this event are closed"),
+    ("number_title", "Name the number"),
+    ("video_required", "Add a link to the video"),
+    ("video_long", "The video link is too long"),
+    ("choose_members", "Choose at least one member"),
+    ("resubmit_closed", "This number cannot be sent again now"),
+    ("concert_title", "Name the concert"),
+    ("concert_past", "The concert date has passed"),
+    ("concert_dates", "The dates go in order: applications, dress rehearsal, concert"),
+    ("dress_time", "Set the dress rehearsal time"),
+    ("dress_before_concert", "The dress rehearsal must end before the concert starts"),
+    ("dress_past", "The dress rehearsal date has passed"),
+    ("concert_stage", "Not possible at this stage of the concert"),
+    ("decide_all", "Decide on every number first"),
+    ("order_mismatch", "The order must list every number that passed"),
+    ("history_not_found", "History entry not found"),
+    ("event_title", "Name the event"),
+    ("event_future", "The event must already have happened"),
+    ("not_photo", "This file is not a photo"),
+    ("photo_large", "The photo is too large"),
 )
 
 # Messages that carry a number; `n` is passed to the client as a parameter.
@@ -113,6 +136,8 @@ _NUMBERED_MESSAGES = (
     ("horizon", re.compile(r"^Date must be within the next (?P<n>\d+) days$")),
     ("too_many_requests", re.compile(r"^At most (?P<n>\d+) open move requests at a time$")),
     ("too_many_entries", re.compile(r"^At most (?P<n>\d+) waiting-list entries at a time$")),
+    ("number_limit", re.compile(r"^Number limit exceeded: (?P<n>.+)$")),  # n: the people over the limit
+    ("too_many_photos", re.compile(r"^At most (?P<n>\d+) photos per performance$")),
 )
 
 _CODE_BY_MESSAGE = {message: code for code, message in _FIXED_MESSAGES}

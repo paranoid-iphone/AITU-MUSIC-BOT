@@ -8,11 +8,12 @@ from sqlalchemy.orm import selectinload
 from app.api.routes.webapp import _bands_payload
 from app.api.routes.webapp_admin import person as admin_person
 from app.api.routes.webapp_admin import person_bands
-from app.api.webapp_auth import WebAppIdentity, current_webapp_user, fresh_webapp_identity, optional_webapp_user, webapp_identity
+from app.api.webapp_auth import WebAppIdentity, current_webapp_user, fresh_webapp_identity, webapp_identity
 from app.db.models import Band, BandMember, Booking, BookingStatus, User, UserStatus
 from app.db.session import get_session
 from app.schemas.users import WebAppLanguage, WebAppProfileUpdate, WebAppRegistration
 from app.services import bookings as booking_service
+from app.services import concerts as concert_service
 from app.services import notices as notice_service
 from app.services import users as user_service
 from app.services.errors import NotFoundError
@@ -39,13 +40,6 @@ async def notices(identity: WebAppIdentity = Depends(webapp_identity), session: 
 async def dismiss_notice(notice_id: int, user: User = Depends(current_webapp_user), session: AsyncSession = Depends(get_session)) -> dict:
     await notice_service.dismiss(session, user, notice_id)
     return {"ok": True}
-
-
-@router.get("/concerts/today-dress")
-async def today_dress(viewer: User | None = Depends(optional_webapp_user)) -> dict:
-    """Today's dress rehearsal with the running order, for the banner over the schedule.
-    Empty until concerts get their selection and order stages."""
-    return {"items": []}
 
 
 @router.put("/me/language")
@@ -129,18 +123,22 @@ async def recent_songs(
     user: User = Depends(current_webapp_user),
     session: AsyncSession = Depends(get_session),
 ) -> dict:
-    """Titles to offer under «Что репетируете»: what the band (or the viewer alone) rehearsed lately, newest first."""
+    """Titles to offer under «Что репетируете»: the band's numbers in upcoming concerts (marked `concert`), then what
+    the band (or the viewer alone) rehearsed lately, newest first."""
     stmt = select(Booking.song_title).where(Booking.status == BookingStatus.CONFIRMED.value, Booking.song_title.is_not(None), Booking.song_title != "")
+    numbers: list[dict] = []
     if band_id is not None and not personal:
         member = await session.scalar(select(BandMember).where(BandMember.band_id == band_id, BandMember.user_id == user.id))
         if member is None:
             return {"songs": []}
         stmt = stmt.where(Booking.band_id == band_id)
+        numbers = [{"title": item["number"], "concert": True} for item in await concert_service.band_numbers(session, band_id) if item["number"]]
     else:
         stmt = stmt.where(Booking.band_id.is_(None), Booking.purpose == "personal", Booking.created_by_id == user.id)
     titles = await session.scalars(stmt.order_by(Booking.booking_date.desc(), Booking.start_time.desc()).limit(50))
-    songs = list(dict.fromkeys(titles))[:RECENT_SONGS]
-    return {"songs": [{"title": title} for title in songs]}
+    taken = {item["title"] for item in numbers}
+    songs = [title for title in dict.fromkeys(titles) if title not in taken][:RECENT_SONGS]
+    return {"songs": list({item["title"]: item for item in numbers}.values()) + [{"title": title} for title in songs]}
 
 
 @router.get("/people/{telegram_id}")

@@ -160,7 +160,7 @@ def build_event_rows(events: list[Event]) -> list[list]:
                 rows.append(
                     [
                         *head,
-                        application.band.name,
+                        application.band_name,
                         application.song_title or "",
                         user.last_name or "",
                         user.first_name or "",

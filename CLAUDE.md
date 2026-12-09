@@ -135,8 +135,17 @@ change their own name, group and language (`fresh_webapp_identity`). "Mine" in t
 rehearsals only (`webapp._own_rows`: no staff time, no band they do not play in). In the app whoever booked answers for a rehearsal
 (`_contacts`: `responsible_*` = the booker, `contact_alt` when they have no @tag); editing a booking may move it to another band or make
 it personal (`update_booking(change_owner=True)`, `owner_options`); `bookings.manage` holders may book past a band's weekly limit
-(«сверх лимита» in the history). The admin user list puts applications first, oldest first. Concerts' selection/order of the mockup are
-not served yet (`/concerts/today-dress` returns no items).
+(«сверх лимита» in the history). The admin user list puts applications first, oldest first.
+
+Concerts in the app (`routes/webapp_concerts.py` → `services/concerts.py`, migration 0009): an `Event` has `stage`
+(`applications → review → published → order`; a past date reads as `done`), dress rehearsal day/from/to, `limits` (numbers per person
+per instrument `category()`: вокал/гитара/бас/барабаны/клавишные, 0 = none) and `running_order` / `announced_order`. A number is an
+`EventApplication` with `video`, `status` (`submitted|review|passed|rework|rejected`) and `comment`; a band may submit several, a solo
+number has no band, and deleting a band keeps the numbers of past concerts under `band_title`. Admins are `events.manage`; publishing
+the list, the order (later only the numbers that moved) and the dress time tell people through `notices.tell` (keys `concert.*`) and
+write `event.*` to the action journal. Leaving `applications` also closes the old `Event.status`, which the bot's own concert flow reads.
+The history shows passed numbers of past concerts plus `PersonalEventHistory`; photos (`history_photos`, shrunk to JPEG by the client,
+sent as data URLs, at most 12 per row) are served at `/webapp/photos/<token>` without the signed header, the random token being the key.
 
 Closing the room (`create_priority_booking`, «Закрыть время» in the grid) never asks the owners: a rehearsal inside the closed time
 is cancelled (`preempted`), one that sticks out is shortened to what is left and one around it is split in two (`updated` + a new
@@ -168,7 +177,8 @@ Journals: `AuditLog` is written with `audit.log_action` (action = `category.verb
 `audit.list_actions` (cursor, text search, category); `/webapp/api/admin/actions` is for main admins only. The booking history is
 `schedule_history.list_changes` (`q`, `action`, `date`, group, cursor); `ScheduleChange.booking_date` is what the date filter uses. Text
 search always goes through `services/search.contains` (a literal substring: `%` and `_` are escaped). Concerts, applications and the
-members' event history are `services/events.py` behind the internal `/events` routes (the bot still owns that UI).
+members' event history are `services/events.py` behind the internal `/events` routes (the bot's own concert screens; the Mini App's
+concerts are `services/concerts.py`, above).
 
 ### Schedule history and Sheets backup
 

@@ -11,8 +11,10 @@ from app.db.models import (
     BandMember,
     Booking,
     BookingStatus,
+    Event,
     EventApplication,
     EventApplicationMember,
+    HistoryPhoto,
     User,
     WaitlistEntry,
 )
@@ -308,8 +310,17 @@ async def delete_band(session: AsyncSession, band_id: int, requester_telegram_id
     for availability_request in requests_result.scalars():
         await session.delete(availability_request)
 
-    applications_result = await session.execute(select(EventApplication).where(EventApplication.band_id == band_id))
-    for application in applications_result.scalars():
+    # Numbers of upcoming concerts go; those of past concerts stay in their people's history under the band's name.
+    applications_result = await session.execute(
+        select(EventApplication).join(Event, Event.id == EventApplication.event_id).where(EventApplication.band_id == band_id).add_columns(Event.event_date)
+    )
+    today = now_local().date()
+    for application, event_date in applications_result.all():
+        if event_date < today:
+            application.band_id = None
+            application.band_title = band.name
+            continue
+        await session.execute(delete(HistoryPhoto).where(HistoryPhoto.application_id == application.id))
         members_result = await session.execute(
             select(EventApplicationMember).where(EventApplicationMember.application_id == application.id)
         )

@@ -2739,12 +2739,52 @@ const HISTORY_SOURCE = {
   own: { text: "Добавлено вами", cls: "st-personal" },
 };
 
+// The club's date (the schedule knows it), else the device's.
+function todayIso() {
+  if (state.data && state.data.today) return state.data.today;
+  const now = new Date();
+  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+}
+
+const PHOTO_SIDE = 1600;
+
+// A phone photo is several megabytes: shrink it to a JPEG of at most PHOTO_SIDE px before it is sent.
+function shrinkPhoto(file) {
+  return new Promise((resolve, reject) => {
+    const url = URL.createObjectURL(file);
+    const image = new Image();
+    image.onload = () => {
+      const scale = Math.min(1, PHOTO_SIDE / Math.max(image.naturalWidth, image.naturalHeight));
+      const canvas = document.createElement("canvas");
+      canvas.width = Math.round(image.naturalWidth * scale);
+      canvas.height = Math.round(image.naturalHeight * scale);
+      canvas.getContext("2d").drawImage(image, 0, 0, canvas.width, canvas.height);
+      URL.revokeObjectURL(url);
+      resolve(canvas.toDataURL("image/jpeg", 0.85));
+    };
+    image.onerror = () => { URL.revokeObjectURL(url); reject(new Error("not an image")); };
+    image.src = url;
+  });
+}
+
 function photoPicker(onFiles, label = "+ Фото") {
   const picker = el("input", { type: "file", accept: "image/*", multiple: "" });
-  picker.addEventListener("change", () => {
-    const urls = [...picker.files].map((file) => URL.createObjectURL(file));
-    if (urls.length) onFiles(urls);
+  picker.addEventListener("change", async () => {
+    const files = [...picker.files];
     picker.value = "";
+    if (!files.length) return;
+    let photos;
+    try {
+      photos = await Promise.all(files.map(shrinkPhoto));
+    } catch (_) {
+      toast("Этот файл не похож на фото", true);
+      return;
+    }
+    try {
+      await onFiles(photos);
+    } catch (failure) {
+      toast(failureDetail(failure) || "Не получилось добавить фото", true);
+    }
   });
   return el("label", { className: "photo-add" }, [label, picker]);
 }
@@ -2784,7 +2824,7 @@ function historySummary(items) {
 
 function openAddEventForm() {
   const title = input({ type: "text", maxlength: "120", placeholder: "Например, День студента" });
-  const date = input({ type: "date", max: "2026-12-08" });
+  const date = input({ type: "date", max: todayIso() });
   const place = input({ type: "text", maxlength: "120" });
   const role = input({ type: "text", maxlength: "80", placeholder: "вокал, гитара, ведущий…" });
   let photos = [];
@@ -2804,8 +2844,12 @@ function openAddEventForm() {
   form.addEventListener("submit", async (event) => {
     event.preventDefault();
     if (!title.value.trim() || !date.value) { error.textContent = "Укажите название и дату."; return; }
-    await api("/history", { method: "POST", body: { title: title.value.trim(), date: date.value, location: place.value.trim(), role: role.value.trim(),
-      kind: "own", photos } });
+    try {
+      await api("/history", { method: "POST", body: { title: title.value.trim(), date: date.value, location: place.value.trim(), role: role.value.trim(), photos } });
+    } catch (failure) {
+      error.textContent = failureDetail(failure) || "Не получилось добавить.";
+      return;
+    }
     closeSheet();
     toast("Добавлено в историю");
     render();
@@ -2851,11 +2895,11 @@ const LIMIT_ROLES = ["вокал", "гитара", "бас", "барабаны",
 
 function openCreateConcertForm() {
   const title = input({ type: "text", maxlength: "120", placeholder: "Например, Весенний концерт" });
-  const date = input({ type: "date", min: "2026-12-09" });
+  const date = input({ type: "date", min: todayIso() });
   const time = input({ type: "time", step: "1800" }, "18:00");
   const place = input({ type: "text", maxlength: "120" }, "Актовый зал");
-  const deadline = input({ type: "date", min: "2026-12-08" });
-  const dress = input({ type: "date", min: "2026-12-08" });
+  const deadline = input({ type: "date", min: todayIso() });
+  const dress = input({ type: "date", min: todayIso() });
   const dressFrom = input({ type: "time", step: "900" });
   const dressTo = input({ type: "time", step: "900" });
   const defaults = { "вокал": 2, "гитара": 2, "бас": 2, "барабаны": 0, "клавишные": 0 };
@@ -2885,7 +2929,13 @@ function openCreateConcertForm() {
     if (!(deadline.value < date.value) || (dress.value && !(deadline.value < dress.value && dress.value <= date.value))) { error.textContent = "Порядок дат: приём номеров → генеральная → концерт."; return; }
     if (dress.value && (!dressFrom.value || !dressTo.value || dressFrom.value >= dressTo.value)) { error.textContent = "Укажите время генеральной: с и до."; return; }
     const limits = Object.fromEntries(limitInputs.map(({ role, node }) => [role, Number(node.value) || 0]));
-    const { id } = await api("/concerts", { method: "POST", body: { title: title.value.trim(), date: date.value, time: time.value, location: place.value.trim(), deadline: deadline.value, dress: dress.value || null, dress_from: dressFrom.value || null, dress_to: dressTo.value || null, limits } });
+    let id;
+    try {
+      ({ id } = await api("/concerts", { method: "POST", body: { title: title.value.trim(), date: date.value, time: time.value, location: place.value.trim(), deadline: deadline.value, dress: dress.value || null, dress_from: dressFrom.value || null, dress_to: dressTo.value || null, limits } }));
+    } catch (failure) {
+      error.textContent = failureDetail(failure) || "Не получилось создать концерт.";
+      return;
+    }
     closeSheet();
     toast("Концерт создан");
     location.hash = `#/concerts/c/${id}`;
@@ -2896,6 +2946,8 @@ function openCreateConcertForm() {
 function openApplyForm(concert) {
   const who = el("select", {}, [...concert.my_bands.map((band) => el("option", { value: String(band.id), text: band.name })), el("option", { value: "solo", text: "Сольно — только я" })]);
   const title = input({ type: "text", maxlength: "120", placeholder: "Песня или название номера" });
+  const soloRole = el("select", {}, LIMIT_ROLES.map((role) => el("option", { value: role, text: role })));
+  const soloField = field("Что вы исполняете", soloRole);
   const video = videoPicker();
   const people = el("div", { className: "people-checks" });
   const warning = el("div", { className: "name-warning" });
@@ -2906,7 +2958,8 @@ function openApplyForm(concert) {
   const limitOf = (member) => concert.limits[member.category] || 0;
   function fillPeople() {
     const band = concert.my_bands.find((item) => String(item.id) === who.value);
-    const list = band ? band.members : [{ ...concert.me, role: "вокал", category: "вокал", is_me: true }];
+    soloField.style.display = band ? "none" : "";
+    const list = band ? band.members : [{ ...concert.me, role: soloRole.value, category: soloRole.value, is_me: true }];
     checks = list.map((member) => {
       const box = el("input", { type: "checkbox" });
       box.checked = true;
@@ -2931,11 +2984,13 @@ function openApplyForm(concert) {
     submit.disabled = over.length > 0;
   }
   who.addEventListener("change", fillPeople);
+  soloRole.addEventListener("change", fillPeople);
   fillPeople();
   const form = el("form", { className: "form" }, [
     el("h2", { text: `Номер на «${concert.title}»` }),
     el("div", { className: "summary", text: `Приём до ${shortDate(concert.deadline)}, потом отбор по видео. Кто прошёл — увидите здесь и в Telegram.` }),
     field("Кто выступает", who),
+    soloField,
     field("Номер", title),
     video.node,
     people,
@@ -2950,8 +3005,9 @@ function openApplyForm(concert) {
     if (!video.value()) { error.textContent = "Добавьте видео — по нему проходит отбор."; return; }
     if (!chosen.length) { error.textContent = "Отметьте хотя бы одного участника."; return; }
     try {
-      await api(`/concerts/${concert.id}/applications`, { method: "POST", body: { band_id: who.value === "solo" ? null : Number(who.value), title: title.value.trim(),
-        video: video.value(), member_ids: chosen.map(({ member }) => member.id) } });
+      const solo = who.value === "solo";
+      await api(`/concerts/${concert.id}/applications`, { method: "POST", body: { band_id: solo ? null : Number(who.value), title: title.value.trim(),
+        video: video.value(), member_ids: chosen.map(({ member }) => member.id), role: solo ? soloRole.value : null } });
     } catch (failure) {
       error.textContent = failureDetail(failure) || "Не получилось подать номер.";
       return;
@@ -2991,7 +3047,12 @@ function openResubmitForm(concert, application) {
   form.addEventListener("submit", async (event) => {
     event.preventDefault();
     if (!video.value()) { error.textContent = "Добавьте новое видео."; return; }
-    await api(`/concerts/${concert.id}/resubmit`, { method: "POST", body: { id: application.id, video: video.value() } });
+    try {
+      await api(`/concerts/${concert.id}/resubmit`, { method: "POST", body: { id: application.id, video: video.value() } });
+    } catch (failure) {
+      error.textContent = failureDetail(failure) || "Не получилось отправить.";
+      return;
+    }
     closeSheet();
     toast("Номер снова на отборе");
     render();
@@ -3004,9 +3065,18 @@ function videoPicker() {
   return { node: field("Видео номера", link), value: () => link.value.trim() };
 }
 
+function videoUrl(value) {
+  return /^https?:\/\//i.test(value) ? value : `https://${value}`;
+}
+
 function videoLink(application) {
-  const link = el("a", { className: "video-link", href: "#", text: "▶ Видео" });
-  link.addEventListener("click", (event) => { event.preventDefault(); toast(`Откроется ссылка: ${application.video}`); });
+  const url = videoUrl(application.video);
+  const link = el("a", { className: "video-link", href: url, target: "_blank", rel: "noopener", text: "▶ Видео" });
+  link.addEventListener("click", (event) => {
+    if (!tg || !tg.openLink) return;
+    event.preventDefault();
+    tg.openLink(url);
+  });
   return link;
 }
 
@@ -3037,7 +3107,14 @@ function openDsvrSheet(concert) {
     el("div", { className: "scroll-x" }, [table]),
     sheetActions(
       button("Скопировать для таблицы", () => copyText(tsv, "webapp.bands.copied")),
-      bad.length ? button(`Попросить указать ФИО · ${bad.length}`, () => toast("Бот попросит их обновить имя в профиле"), "btn secondary") : null,
+      bad.length ? button(`Попросить указать ФИО · ${bad.length}`, async () => {
+        try {
+          const { told } = await api(`/concerts/${concert.id}/ask-names`, { method: "POST" });
+          toast(told ? `Бот попросил ${plural(told, "человека", "человек", "человек")} указать имя и фамилию` : "Все уже указали имя и фамилию");
+        } catch (failure) {
+          toast(failureDetail(failure) || "Не получилось", true);
+        }
+      }, "btn secondary") : null,
       closeButton(),
     ),
   ]);
@@ -3654,7 +3731,7 @@ function dressLine(concert, admin) {
 
 function openDressForm(concert) {
   const shift = (time, minutes) => minutesToTime(timeToMinutes(time) + minutes);
-  const day = input({ type: "date", min: "2026-12-08", max: concert.date }, concert.dress || "");
+  const day = input({ type: "date", min: todayIso(), max: concert.date }, concert.dress || "");
   const from = input({ type: "time", step: "900" }, concert.dress_from || shift(concert.time, -180));
   const to = input({ type: "time", step: "900" }, concert.dress_to || shift(concert.time, -60));
   const error = el("div", { className: "form-error" });
@@ -3678,7 +3755,12 @@ function openDressForm(concert) {
     if (!day.value || !from.value || !to.value) { error.textContent = "Укажите день и время."; return; }
     if (from.value >= to.value) { error.textContent = "Конец генеральной — позже начала."; return; }
     if (day.value === concert.date && to.value > concert.time) { error.textContent = `Генеральная должна закончиться до начала концерта (${concert.time}).`; return; }
-    await api(`/concerts/${concert.id}/dress`, { method: "POST", body: { dress: day.value, from: from.value, to: to.value } });
+    try {
+      await api(`/concerts/${concert.id}/dress`, { method: "POST", body: { dress: day.value, from: from.value, to: to.value } });
+    } catch (failure) {
+      error.textContent = failureDetail(failure) || "Не получилось сохранить.";
+      return;
+    }
     closeSheet();
     toast("Время генеральной сохранено");
     render();

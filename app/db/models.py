@@ -2,7 +2,7 @@ from datetime import date, datetime, time
 from enum import Enum
 from uuid import uuid4
 
-from sqlalchemy import JSON, BigInteger, Boolean, Date, DateTime, ForeignKey, Integer, String, Time, UniqueConstraint, true
+from sqlalchemy import JSON, BigInteger, Boolean, Date, DateTime, ForeignKey, Integer, LargeBinary, String, Time, UniqueConstraint, true
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
 from app.core.timezone import utcnow
@@ -31,6 +31,27 @@ class BookingStatus(str, Enum):
 class EventStatus(str, Enum):
     OPEN = "open"
     CLOSED = "closed"
+
+
+class ConcertStage(str, Enum):
+    """Applications → selection by video → list of who passed → running order → the concert (a past date)."""
+
+    APPLICATIONS = "applications"
+    REVIEW = "review"
+    PUBLISHED = "published"
+    ORDER = "order"
+    DONE = "done"
+
+
+class NumberStatus(str, Enum):
+    SUBMITTED = "submitted"
+    REVIEW = "review"
+    PASSED = "passed"
+    REWORK = "rework"
+    REJECTED = "rejected"
+
+
+SOLO_LABEL = "Сольно"
 
 
 class Group(Base):
@@ -386,24 +407,44 @@ class Event(Base):
     status: Mapped[str] = mapped_column(String(20), default=EventStatus.OPEN.value)
     created_by_id: Mapped[int] = mapped_column(ForeignKey("users.id"))
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    # The Mini App's concert: start time, dress rehearsal, the selection stage, numbers per person and the running order.
+    start_time: Mapped[time | None] = mapped_column(Time, nullable=True)
+    dress_date: Mapped[date | None] = mapped_column(Date, nullable=True)
+    dress_from: Mapped[time | None] = mapped_column(Time, nullable=True)
+    dress_to: Mapped[time | None] = mapped_column(Time, nullable=True)
+    stage: Mapped[str] = mapped_column(String(20), default=ConcertStage.APPLICATIONS.value, server_default=ConcertStage.APPLICATIONS.value)
+    limits: Mapped[dict | None] = mapped_column(JSON, nullable=True)  # category -> numbers per person, 0 = no limit
+    running_order: Mapped[list | None] = mapped_column(JSON, nullable=True)  # application ids
+    announced_order: Mapped[list | None] = mapped_column(JSON, nullable=True)  # the order people were last told
 
     applications: Mapped[list["EventApplication"]] = relationship(back_populates="event", cascade="all, delete-orphan")
 
 
 class EventApplication(Base):
+    """A number for a concert: a band's (several per band are allowed) or a solo one (`band_id` empty)."""
+
     __tablename__ = "event_applications"
-    __table_args__ = (UniqueConstraint("event_id", "band_id", name="uq_event_band_application"),)
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     event_id: Mapped[int] = mapped_column(ForeignKey("events.id"))
-    band_id: Mapped[int] = mapped_column(ForeignKey("bands.id"))
+    band_id: Mapped[int | None] = mapped_column(ForeignKey("bands.id"), nullable=True)
     submitted_by_id: Mapped[int] = mapped_column(ForeignKey("users.id"))
     song_title: Mapped[str | None] = mapped_column(String(150), nullable=True)
     submitted_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    video: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    status: Mapped[str] = mapped_column(String(20), default=NumberStatus.SUBMITTED.value, server_default=NumberStatus.SUBMITTED.value)
+    comment: Mapped[str | None] = mapped_column(String(300), nullable=True)
+    band_title: Mapped[str | None] = mapped_column(String(150), nullable=True)  # the name of a band deleted since
 
     event: Mapped[Event] = relationship(back_populates="applications")
-    band: Mapped[Band] = relationship()
+    band: Mapped[Band | None] = relationship()
+    submitted_by: Mapped[User] = relationship()
     members: Mapped[list["EventApplicationMember"]] = relationship(back_populates="application", cascade="all, delete-orphan")
+
+    @property
+    def band_name(self) -> str:
+        """The band's name, «Сольно» for a solo number (needs `band` loaded)."""
+        return self.band.name if self.band is not None else self.band_title or SOLO_LABEL
 
 
 class EventApplicationMember(Base):
@@ -432,3 +473,19 @@ class PersonalEventHistory(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, onupdate=utcnow)
 
     user: Mapped[User] = relationship()
+
+
+class HistoryPhoto(Base):
+    """A photo a person keeps with a line of their performance history: a club concert number or their own record.
+    Served by its random `token` (an <img> cannot send the Mini App's signed header)."""
+
+    __tablename__ = "history_photos"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    token: Mapped[str] = mapped_column(String(40), unique=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    application_id: Mapped[int | None] = mapped_column(ForeignKey("event_applications.id"), nullable=True)
+    record_id: Mapped[int | None] = mapped_column(ForeignKey("personal_event_history.id"), nullable=True)
+    content_type: Mapped[str] = mapped_column(String(30))
+    data: Mapped[bytes] = mapped_column(LargeBinary)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)

@@ -16,7 +16,7 @@ from app.bot.i18n import load_locale
 from app.core import bot_identity
 from app.core.config import settings
 from app.core.timezone import now_local
-from app.db.models import Band, BandMember, EventStatus, Group, User
+from app.db.models import Band, BandMember, Group, User
 from app.db.session import get_session
 from app.schemas.bands import (
     WebAppBandCreate,
@@ -37,7 +37,7 @@ from app.schemas.users import WebAppNotificationSettings
 from app.schemas.waitlist import WebAppWaitlistJoin
 from app.services import bands as band_service
 from app.services import bookings as booking_service
-from app.services import events as event_service
+from app.services import concerts as concert_service
 from app.services import move_requests as move_request_service
 from app.services import waitlist as waitlist_service
 from app.services import users as user_service
@@ -59,37 +59,6 @@ def _telegram_language(code: str | None) -> str:
     prefix = (code or "").lower()[:2]
     language = TELEGRAM_LANGUAGE_ALIASES.get(prefix, prefix)
     return language if language in LANGUAGES else settings.default_language
-
-
-@router.get("/concerts")
-async def concerts(user: User = Depends(current_webapp_user), session: AsyncSession = Depends(get_session)) -> dict:
-    today = now_local().date()
-    today_iso = today.isoformat()
-    upcoming = [
-        {
-            "title": event.title,
-            "date": event.event_date.isoformat(),
-            "location": event.location,
-            "deadline": event.submission_deadline.isoformat() if event.submission_deadline else None,
-            "accepts_applications": event.status == EventStatus.OPEN.value
-            and (event.submission_deadline is None or today <= event.submission_deadline),
-        }
-        for event in reversed(await event_service.list_events(session))
-        if event.event_date >= today
-    ]
-    application_fields = ("event_title", "event_date", "band_name", "song_title")
-    applications = [
-        {key: row[key] for key in application_fields}
-        for row in await event_service.list_my_applications(session, user.telegram_id)
-        if row["event_date"] >= today_iso
-    ]
-    history_fields = (*application_fields, "event_location", "instrument_role")
-    history = [
-        {**{key: row[key] for key in history_fields}, "source": "personal" if row["source"] == "personal" else "application"}
-        for row in await event_service.list_user_event_history(session, user.telegram_id)
-        if row["event_date"] < today_iso or row["source"] == "personal"
-    ]
-    return {"upcoming": upcoming, "applications": applications, "history": history}
 
 
 BOOKER_KEYS = ("booker_tid", "booker_name", "booker_username", "contact_alt")
@@ -411,7 +380,7 @@ async def _band_payload(session: AsyncSession, viewer: User, band: Band, invite_
         "week_used_minutes": await booking_service.get_band_booked_minutes_in_window(session, band.id, now),
         "members": members,
         "upcoming": [item for item in schedule if item["band_id"] == band.id],
-        "concerts": [],  # numbers of the band in upcoming concerts: comes with the concerts' selection stage
+        "concerts": await concert_service.band_numbers(session, band.id),
     }
 
 

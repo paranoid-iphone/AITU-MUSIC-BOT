@@ -1,12 +1,12 @@
 from io import BytesIO
 
 from openpyxl import Workbook
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from app.core.timezone import now_local
-from app.db.models import BandMember, Event, EventApplication, EventApplicationMember, EventStatus, PersonalEventHistory
+from app.db.models import BandMember, Event, EventApplication, EventApplicationMember, EventStatus, HistoryPhoto, PersonalEventHistory
 from app.services.errors import ConflictError, ForbiddenError, NotFoundError
 from app.services.permissions import require_permission
 from app.services.users import get_user_by_telegram_id, require_approved
@@ -118,8 +118,10 @@ async def submit_application(
     if incomplete:
         names = ", ".join(user.telegram_username or str(user.telegram_id) for user in incomplete)
         raise ConflictError(f"Some members have incomplete profiles: {names}")
-    existing = await session.execute(select(EventApplication).where(EventApplication.event_id == event_id, EventApplication.band_id == band_id))
-    application = existing.scalar_one_or_none()
+    existing = await session.execute(
+        select(EventApplication).where(EventApplication.event_id == event_id, EventApplication.band_id == band_id).order_by(EventApplication.id)
+    )
+    application = existing.scalars().first()  # the bot edits a band's first number; the Mini App may add more
     if application is None:
         application = EventApplication(event_id=event_id, band_id=band_id, submitted_by_id=user.id, song_title=song_title)
         session.add(application)
@@ -168,7 +170,7 @@ async def list_event_applications(session: AsyncSession, telegram_id: int, event
                 "id": application.id,
                 "event_id": application.event_id,
                 "band_id": application.band_id,
-                "band_name": application.band.name,
+                "band_name": application.band_name,
                 "song_title": application.song_title,
                 "submitted_at": application.submitted_at.isoformat(),
                 "members": [
@@ -199,7 +201,7 @@ def _application_to_row(application: EventApplication) -> dict:
         "event_location": application.event.location,
         "event_status": application.event.status,
         "band_id": application.band_id,
-        "band_name": application.band.name,
+        "band_name": application.band_name,
         "song_title": application.song_title,
         "submitted_at": application.submitted_at.isoformat(),
         "members": [
@@ -341,7 +343,7 @@ async def delete_application(session: AsyncSession, telegram_id: int, applicatio
     deleted = {
         "id": application.id,
         "event_title": application.event.title,
-        "band_name": application.band.name,
+        "band_name": application.band_name,
         "song_title": application.song_title,
     }
     await log_action(
@@ -352,6 +354,7 @@ async def delete_application(session: AsyncSession, telegram_id: int, applicatio
         application.id,
         f"Отозвал заявку #{application.id}: {application.song_title or '-'}",
     )
+    await session.execute(delete(HistoryPhoto).where(HistoryPhoto.application_id == application.id))
     await session.delete(application)
     await session.commit()
     _request_sheet_sync()
@@ -407,7 +410,7 @@ async def list_user_event_history(session: AsyncSession, telegram_id: int) -> li
                 "event_location": event.location,
                 "event_status": event.status,
                 "band_id": application.band_id,
-                "band_name": application.band.name,
+                "band_name": application.band_name,
                 "song_title": application.song_title,
                 "instrument_role": member.instrument_role,
                 "submitted_at": application.submitted_at.isoformat(),
@@ -509,6 +512,7 @@ async def delete_personal_event_history(session: AsyncSession, telegram_id: int,
         item.id,
         f"Удалил личное мероприятие #{item.id}: {item.title}",
     )
+    await session.execute(delete(HistoryPhoto).where(HistoryPhoto.record_id == item.id))
     await session.delete(item)
     await session.commit()
     return deleted
@@ -540,7 +544,7 @@ async def export_event_applications(session: AsyncSession, telegram_id: int, eve
             sheet.append(
                 [
                     application.event.title,
-                    application.band.name,
+                    application.band_name,
                     application.song_title,
                     user.last_name,
                     user.first_name,
