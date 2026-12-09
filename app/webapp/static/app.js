@@ -6,8 +6,8 @@ const REFRESH_MS = 30000;
 const LOADING_DELAY_MS = 300; // the top bar appears only when a request takes longer than this
 const TOAST_MS = 3000;
 const ROUTES = ["schedule", "mine", "bands", "admin", "me", "more", "concerts"];
-const NAV_ROUTES = ["schedule", "mine", "bands", "me", "more"];
-const NAV_ICONS = { schedule: "▦", mine: "◷", bands: "♬", me: "◎", more: "⋯" };
+const NAV_ROUTES = ["schedule", "concerts", "bands", "me", "more"];
+const NAV_ICONS = { schedule: "▦", concerts: "✶", mine: "◷", bands: "♬", me: "◎", more: "⋯" };
 const TELEGRAM_LANGUAGES = { ru: "ru", en: "en", kk: "kz", kz: "kz" };
 const BOOKABLE_PURPOSES = ["self", "concert"];
 const PERSONAL = "personal";
@@ -188,7 +188,8 @@ function formatMinutes(total) {
 
 function telegramLanguage() {
   const code = tg && tg.initDataUnsafe && tg.initDataUnsafe.user && tg.initDataUnsafe.user.language_code;
-  return TELEGRAM_LANGUAGES[(code || "").slice(0, 2).toLowerCase()] || "ru";
+  const short = (code || "").slice(0, 2).toLowerCase();
+  return TELEGRAM_LANGUAGES[short] || (short ? "en" : "ru");
 }
 
 function canBook() {
@@ -256,11 +257,14 @@ function renderChrome(route) {
   document.body.dataset.route = route;
   document.getElementById("title").textContent = t("webapp.title", "AITU Music Club");
   const nav = document.getElementById("nav");
-  const active = ["admin", "concerts"].includes(route) ? "more" : route;
+  const active = route === "admin" ? "more" : route === "mine" ? "schedule" : route;
+  const routes = NAV_ROUTES.filter((name) => name !== "more" || canAdmin());
+  nav.hidden = Boolean(state.me && !state.me.registered);
+  nav.style.gridTemplateColumns = `repeat(${routes.length}, minmax(0, 1fr))`;
   nav.setAttribute("aria-label", t("webapp.nav.label"));
-  nav.replaceChildren(...NAV_ROUTES.map((name) => {
+  nav.replaceChildren(...routes.map((name) => {
     const link = el("a", { href: `#/${name}`, className: name === active ? "active" : "" }, [
-      el("span", { className: "nav-icon", "aria-hidden": "true", text: NAV_ICONS[name] }),
+      navIcon(name),
       el("span", { text: t(`webapp.nav.${name}`) }),
     ]);
     if (name === active) link.setAttribute("aria-current", "page");
@@ -344,7 +348,7 @@ function applySelection() {
 
 function renderSelectionBar() {
   const bar = document.getElementById("selbar");
-  const selection = state.selection;
+  const selection = currentRoute() === "schedule" ? state.selection : null;
   document.body.classList.toggle("has-selbar", Boolean(selection));
   if (!selection) {
     bar.className = "selbar"; // keep the old content so the bar can slide out with it
@@ -365,7 +369,7 @@ function renderSelectionBar() {
 }
 
 async function renderSchedule(screen, token) {
-  const data = await api("/schedule");
+  const [data, { notices }, dressDay] = await Promise.all([api("/schedule"), api("/notices"), api("/concerts/today-dress")]);
   if (token !== state.renderToken) return;
   state.data = data;
   state.free = new Map(Object.entries(data.free_slots).map(([date, times]) => [date, new Set(times)]));
@@ -416,13 +420,7 @@ async function renderSchedule(screen, token) {
 
   const head = el("tr", {}, [
     el("th", { text: t("webapp.time") }),
-    ...data.days.map((day) =>
-      el("th", { className: day.date === data.today ? "today" : "" }, [
-        t(`webapp.weekday.${day.weekday}`),
-        el("br"),
-        shortDate(day.date),
-      ])
-    ),
+    ...data.days.map((day) => dayHeader(day, data)),
   ]);
   const rows = [head];
   const bookable = canBook();
@@ -457,7 +455,7 @@ async function renderSchedule(screen, token) {
         const { length, outside } = closedStart.get(key);
         cell.rowSpan = length;
         if (!outside && state.takeover && upcoming(day.date, minute)) markPickable(cell, day.date, minute, minute + length * step);
-        cell.append(el("div", { className: "closed" }, [
+        cell.append(el("div", { className: outside ? "closed off" : "closed" }, [
           el("div", { className: "closed-label" }, [
             el("div", { className: "closed-title", text: t(outside ? "webapp.room_unavailable" : "webapp.day_busy") }),
             !outside && closedByDate.get(day.date) ? el("div", { className: "closed-note", text: closedByDate.get(day.date) }) : null,
@@ -471,7 +469,8 @@ async function renderSchedule(screen, token) {
           cell.className = "free";
           markPickable(cell, day.date, minute, minute + step);
         }
-        if (isFree) cell.setAttribute("aria-label", `${day.date} ${time}`);
+        cell.append(el("span", { className: "empty", text: isFree ? t("webapp.free") : "" }));
+        if (!isFree && !(state.takeover && upcoming(day.date, minute))) { cell.classList.add("off"); cell.dataset.off = upcoming(day.date, minute) ? "closed" : "past"; }
       }
       row.append(cell);
     }
@@ -480,6 +479,8 @@ async function renderSchedule(screen, token) {
 
   const table = el("table", { className: `schedule${state.takeover ? " takeover" : ""}` }, rows);
   table.addEventListener("click", (event) => {
+    const off = event.target.closest("td.off, .closed.off");
+    if (off && !state.takeover) { toast(off.dataset.off === "past" ? "Это время уже прошло" : "В это время зал не работает"); return; }
     const cell = event.target.closest("td[data-from]");
     if (cell) pickRange(cell.dataset.date, Number(cell.dataset.from), Number(cell.dataset.to));
   });
@@ -487,7 +488,7 @@ async function renderSchedule(screen, token) {
   const wrap = el("div", { className: "grid-wrap" }, [table]);
   const hintKey = state.takeover ? "webapp.takeover.hint" : bookable ? "webapp.select.hint" : "webapp.select.hint_readonly";
   const hint = el("div", { className: "notice hint", text: t(hintKey) });
-  screen.replaceChildren(scheduleDayControls(data), hint, ...(canTakeOver() ? [takeoverToggle()] : []), wrap);
+  screen.replaceChildren(...[...noticeCards(notices), pendingCard(), dressBanner(dressDay), myStrip(data), ...(canTakeOver() ? [takeoverToggle()] : []), hint, scheduleLegend(data), wrap].filter(Boolean));
   if (previous) {
     wrap.scrollLeft = previous.scrollLeft;
     wrap.scrollTop = previous.scrollTop;
@@ -509,6 +510,8 @@ function bookingBlock(item) {
     responsible ? el("div", { className: "resp", text: responsible }) : null,
     el("div", { className: "purpose", text: `${item.start_time.slice(0, 5)}-${item.end_time.slice(0, 5)} · ${purpose}` }),
   ]);
+  block.dataset.id = String(item.id);
+  if (item.is_mine) block.classList.add("mine");
   // In takeover mode the tap belongs to the cell (it selects the whole booking), not to the card.
   block.addEventListener("click", () => { if (!state.takeover) openBookingCard(item); });
   return block;
@@ -539,81 +542,6 @@ function affectedLine(row) {
   return `${row.start_time.slice(0, 5)}–${row.end_time.slice(0, 5)} · ${who} · ${row.song_title || t("webapp.song_missing")}`;
 }
 
-async function openTakeoverForm() {
-  const selection = state.selection;
-  if (!selection) return;
-  const query = new URLSearchParams({
-    booking_date: selection.date,
-    start_time: minutesToTime(selection.from),
-    end_time: minutesToTime(selection.to),
-  });
-  let affected;
-  try {
-    affected = (await api(`/priority/preview?${query}`)).bookings;
-  } catch (failure) {
-    toast(sessionAwareMessage(failure, "webapp.takeover.error"), true);
-    return;
-  }
-  const summary = el("div", { className: "summary", text: `${weekdayLabel(selection.date)} ${shortDate(selection.date)} · ${minutesToTime(selection.from)}–${minutesToTime(selection.to)} · ${formatMinutes(selection.to - selection.from)}` });
-  const title = textField(t("webapp.takeover.title_field"), "takeover-title", "", 150);
-  const error = el("div", { className: "form-error" });
-  const submit = el("button", {
-    className: "btn",
-    type: "submit",
-    text: affected.length ? `${t("webapp.takeover.submit_n")}: ${affected.length}` : t("webapp.takeover.submit"),
-  });
-  const cancel = el("button", { className: "btn secondary", type: "button", text: t("webapp.form.cancel") });
-  cancel.addEventListener("click", closeSheet);
-  const impact = affected.length
-    ? el("div", { className: "notice error" }, [
-        el("strong", { text: t("webapp.takeover.affected") }),
-        ...affected.map((row) => el("div", { text: affectedLine(row) })),
-      ])
-    : el("div", { className: "notice", text: t("webapp.takeover.none") });
-  const form = el("form", { className: "form" }, [
-    el("h2", { text: t("webapp.takeover.heading") }),
-    summary,
-    impact,
-    title.field,
-    error,
-    el("div", { className: "actions" }, [submit, cancel]),
-  ]);
-  form.addEventListener("submit", async (event) => {
-    event.preventDefault();
-    const name = title.input.value.trim();
-    if (!name) {
-      error.textContent = t("webapp.takeover.title_required");
-      return;
-    }
-    submit.disabled = true;
-    error.textContent = "";
-    try {
-      await api("/priority", {
-        method: "POST",
-        body: {
-          booking_date: selection.date,
-          start_time: minutesToTime(selection.from),
-          end_time: minutesToTime(selection.to),
-          title: name,
-        },
-      });
-    } catch (failure) {
-      submit.disabled = false;
-      error.textContent = sessionAwareMessage(failure, "webapp.takeover.error");
-      if (failure.status === 409) render();
-      haptic("error");
-      return;
-    }
-    state.selection = null;
-    state.takeover = false;
-    closeSheet();
-    haptic("success");
-    toast(t("webapp.takeover.done"));
-    render();
-  });
-  openSheet([form]);
-}
-
 function detailRow(label, value) {
   return value ? el("div", { className: "row" }, [el("span", { text: label }), el("span", { text: value })]) : null;
 }
@@ -627,6 +555,8 @@ function openBookingCard(item) {
     const write = el("button", { className: "btn", type: "button", text: t("webapp.card.write") });
     write.addEventListener("click", () => openTelegramUser(item.responsible_username));
     actions.push(write);
+  } else if (item.contact_alt && !item.is_mine) {
+    actions.push(button(`Написать: ${item.contact_alt.name.split(" ")[0]}`, () => openTelegramUser(item.contact_alt.username)));
   }
   if (item.can_manage) {
     const edit = el("button", { className: "btn", type: "button", text: t("webapp.mine.edit") });
@@ -653,9 +583,10 @@ function openBookingCard(item) {
     detailRow(t("webapp.card.when"), `${weekdayLabel(item.booking_date)} ${shortDate(item.booking_date)} · ${item.start_time.slice(0, 5)}–${item.end_time.slice(0, 5)}`),
     detailRow(t("webapp.card.band"), ownerLabel(item)),
     detailRow(t("webapp.card.group"), item.group_title),
-    detailRow(t("webapp.card.booked_by"), item.created_by),
-    detailRow(t("webapp.card.responsible"), responsible),
+    linkRow(t("webapp.card.booked_by"), item.responsible_tid === item.created_by_tid ? responsible : item.created_by, item.created_by_tid),
+    item.responsible_tid !== item.created_by_tid ? linkRow(t("webapp.card.responsible"), responsible, item.responsible_tid) : null,
     detailRow(t("webapp.card.purpose"), t(`webapp.purpose.${item.purpose}`, item.purpose)),
+    contactNote(item),
     el("div", { className: "actions" }, actions),
   ]);
 }
@@ -664,7 +595,7 @@ function openBookingCard(item) {
 
 // Staff time is not asked for, and whoever may change a booking (own, admin, DSVR, group admin, band owner) does so directly.
 function canAskToMove(item) {
-  return canBook() && item.is_mine === false && item.purpose !== "staff" && !item.can_manage;
+  return false && canBook() && item.is_mine === false && item.purpose !== "staff" && !item.can_manage;
 }
 
 function movePlaces(item) {
@@ -873,14 +804,15 @@ async function openBookingForm() {
     const personal = who.value === PERSONAL;
     purposeField.hidden = personal;
     limits.textContent = "";
+    limits.className = "limits";
+    submit.disabled = false;
+    submit.textContent = t("webapp.form.submit");
     if (personal) return;
     const bandId = who.value;
     try {
       const status = await api(`/limits?band_id=${encodeURIComponent(bandId)}&date=${selection.date}`);
       if (who.value !== bandId) return; // the choice changed while the request was running
-      const parts = [`${t("webapp.form.limit_week")}: ${formatMinutes(status.remaining_minutes)}`];
-      if (status.daily_limit_minutes > 0) parts.push(`${t("webapp.form.limit_day")}: ${formatMinutes(status.daily_remaining_minutes)}`);
-      limits.textContent = parts.join(" · ");
+      limitPlaque(status, selection, who.selectedOptions[0].text, limits, submit);
     } catch (_) { /* limits are informative; the server enforces them */ }
   }
   who.addEventListener("change", refreshLimits);
@@ -892,6 +824,7 @@ async function openBookingForm() {
     whoHint,
     purposeField,
     el("label", {}, [t("webapp.form.song"), song]),
+    songChips(song, who),
     limits,
     error,
     el("div", { className: "actions" }, [submit, cancel]),
@@ -1037,7 +970,7 @@ async function renderMine(screen, token) {
     ]);
   });
   const divider = requestCards.length && cards.length ? [el("div", { className: "section-title", text: t("webapp.mine.bookings") })] : [];
-  screen.replaceChildren(...partialNotice, ...requestCards, ...divider, ...cards);
+  screen.replaceChildren(el("a", { className: "back-link", href: "#/schedule", text: "‹ Расписание" }), ...partialNotice, ...requestCards, ...divider, ...cards);
 }
 
 async function openEditForm(item) {
@@ -1049,6 +982,10 @@ async function openEditForm(item) {
     return;
   }
   const step = schedule.slot_minutes;
+  let owners = [];
+  try {
+    owners = (await api(`/bookings/${item.id}/owner-options`)).options;
+  } catch (_) { /* without options the form edits time only, as today */ }
   const ownFrom = timeToMinutes(item.start_time);
   const ownTo = timeToMinutes(item.end_time);
   const dates = Object.keys(schedule.free_slots).sort();
@@ -1084,6 +1021,62 @@ async function openEditForm(item) {
   const cancel = el("button", { className: "btn secondary", type: "button", text: t("webapp.form.cancel") });
   cancel.addEventListener("click", closeSheet);
 
+  const ownerKey = (option) => (option.kind === "personal" ? PERSONAL : String(option.id));
+  const currentKey = item.band_id === null || item.band_id === undefined ? PERSONAL : String(item.band_id);
+  let ownerChoice = currentKey;
+  const ownerNote = el("div", { className: "owner-note" });
+  const leftOf = (option) => (option.limit_minutes ? option.limit_minutes - option.used_minutes : 1e6);
+  owners.sort((a, b) => (ownerKey(b) === currentKey) - (ownerKey(a) === currentKey) || (a.kind === "personal") - (b.kind === "personal") || leftOf(b) - leftOf(a));
+  const ownerInputs = owners.map((option) => {
+    const key = ownerKey(option);
+    const input = el("input", { type: "radio", name: "edit-owner", value: key });
+    input.checked = key === currentKey;
+    const extra = el("span", { className: "owner-extra" });
+    const row = el("label", { className: "owner-opt" }, [input, el("span", { className: "owner-name", text: option.label }), extra]);
+    input.addEventListener("change", () => { ownerChoice = key; refreshOwners(); });
+    return { option, key, input, extra, row };
+  });
+  const ownerSearch = ownerInputs.length > 6 ? el("input", { type: "search", className: "owner-search", placeholder: `Найти среди ${ownerInputs.length}`, autocomplete: "off" }) : null;
+  if (ownerSearch) ownerSearch.addEventListener("input", () => {
+    const q = ownerSearch.value.trim().toLowerCase();
+    for (const entry of ownerInputs) entry.row.hidden = Boolean(q) && entry.key !== currentKey && !entry.option.label.toLowerCase().includes(q);
+  });
+  const ownerField = el("fieldset", { className: "owner-field" }, [
+    el("legend", { text: "Для кого" }),
+    ownerSearch,
+    el("div", { className: `owner-list${ownerInputs.length > 6 ? " long" : ""}` }, ownerInputs.map((entry) => entry.row)),
+    ownerNote,
+  ]);
+  function refreshOwners() {
+    if (!ownerInputs.length) return;
+    const minutes = Number(end.value) - Number(start.value);
+    for (const { option, key, input, extra, row } of ownerInputs) {
+      let text = "";
+      let blocked = false;
+      if (key === currentKey) text = "сейчас";
+      else if (option.limit_minutes) {
+        const left = option.limit_minutes - option.used_minutes;
+        blocked = left < minutes;
+        text = left <= 0 ? `лимит недели исчерпан · ${formatMinutes(option.limit_minutes)} из ${formatMinutes(option.limit_minutes)}`
+          : blocked ? `не хватает лимита · осталось ${formatMinutes(left)}`
+            : `осталось ${formatMinutes(left)} из ${formatMinutes(option.limit_minutes)} на неделе`;
+      }
+      input.disabled = blocked;
+      row.classList.toggle("blocked", blocked);
+      extra.textContent = text;
+      if (blocked && ownerChoice === key) ownerChoice = currentKey;
+    }
+    for (const entry of ownerInputs) entry.input.checked = entry.key === ownerChoice;
+    purposeField.hidden = ownerChoice === PERSONAL;
+    const target = ownerInputs.find((entry) => entry.key === ownerChoice);
+    const from = ownerInputs.find((entry) => entry.key === currentKey);
+    const time = formatMinutes(minutes);
+    if (ownerChoice === currentKey) ownerNote.textContent = "";
+    else if (ownerChoice === PERSONAL) ownerNote.textContent = `Бронь станет твоей личной репетицией. Коллективу «${from.option.label}» вернётся ${time} лимита, его участникам придёт сообщение.`;
+    else if (currentKey === PERSONAL) ownerNote.textContent = `Бронь перейдёт коллективу «${target.option.label}»: ${time} спишется с его недельного лимита. Участникам придёт сообщение.`;
+    else ownerNote.textContent = `Бронь перейдёт коллективу «${target.option.label}»: ${time} спишется с его лимита и вернётся коллективу «${from.option.label}». Участникам обоих придёт сообщение.`;
+  }
+
   let length = ownTo - ownFrom; // the length the user wants; kept while the start and the day change
   function fillTimes(preferredStart) {
     const cells = freeMinutes(day.value);
@@ -1105,16 +1098,18 @@ async function openEditForm(item) {
     end.replaceChildren(...ends.map((minute) => el("option", { value: String(minute), text: minutesToTime(minute) })));
     const wanted = from + length;
     end.value = String(ends.includes(wanted) ? wanted : ends[0]);
+    refreshOwners();
   }
   day.addEventListener("change", () => fillTimes(Number(start.value)));
   start.addEventListener("change", fillEnds);
-  end.addEventListener("change", () => { length = Number(end.value) - Number(start.value); });
+  end.addEventListener("change", () => { length = Number(end.value) - Number(start.value); refreshOwners(); });
   day.value = item.booking_date;
   fillTimes(ownFrom);
 
   const form = el("form", { className: "form" }, [
     el("h2", { text: t("webapp.edit.title") }),
     el("div", { className: "summary", text: `${ownerLabel(item)} · ${bookingWhen(item)}` }),
+    ownerInputs.length ? ownerField : null,
     el("label", {}, [t("webapp.edit.date"), day]),
     el("label", {}, [t("webapp.edit.start"), start]),
     el("label", {}, [t("webapp.edit.end"), end]),
@@ -1135,6 +1130,10 @@ async function openEditForm(item) {
     if (body.start_time || body.end_time) { body.start_time = newStart; body.end_time = newEnd; }
     if (!purposeField.hidden && purpose.value !== item.purpose) body.purpose = purpose.value;
     if (song.value.trim() !== (item.song_title || "")) body.song_title = song.value.trim();
+    if (ownerChoice !== currentKey) {
+      body.band_id = ownerChoice === PERSONAL ? null : Number(ownerChoice);
+      body.purpose = ownerChoice === PERSONAL ? PERSONAL : purpose.value;
+    }
     if (!Object.keys(body).length) { closeSheet(); return; }
     save.disabled = true;
     error.textContent = "";
@@ -1373,10 +1372,6 @@ function openMemberSheet(band, member) {
       button.addEventListener("click", () => openConfirm({ title: label, text, confirmLabel: label, errorKey: "webapp.bands.member_error", doneKey, run }));
       buttons.push(button);
     };
-    if (!member.is_responsible) {
-      confirmable(t("webapp.bands.make_responsible"), member.name, "webapp.bands.responsible_done",
-        () => api(`/bands/${band.id}/responsible`, { method: "PATCH", body: { member_id: member.id } }));
-    }
     if (!member.is_owner) {
       confirmable(t("webapp.bands.make_leader"), fill("webapp.bands.leader_confirm", { name: member.name }), "webapp.bands.leader_done",
         () => api(`/bands/${band.id}/owner`, { method: "PATCH", body: { member_id: member.id } }));
@@ -1405,59 +1400,6 @@ function memberRow(band, member) {
   ]);
   row.addEventListener("click", () => openMemberSheet(band, member));
   return row;
-}
-
-function bandCard(band) {
-  const children = [el("h2", { text: band.name })];
-  if (band.group_title) children.push(el("div", { className: "meta", text: band.group_title }));
-  if (band.invite_code) {
-    const copy = el("button", { className: "btn secondary", type: "button", text: t("webapp.bands.copy") });
-    copy.addEventListener("click", () => copyText(band.invite_code));
-    children.push(el("div", { className: "code" }, [
-      el("span", { text: t("webapp.bands.code") }),
-      el("strong", { className: "code-value", text: band.invite_code }),
-      copy,
-    ]));
-    const link = inviteLink(band.invite_code);
-    if (link) {
-      const copyLink = el("button", { className: "btn secondary", type: "button", text: t("webapp.bands.link_copy") });
-      copyLink.addEventListener("click", () => copyText(link, "webapp.bands.link_copied"));
-      const share = el("button", { className: "btn", type: "button", text: t("webapp.bands.link_share") });
-      share.addEventListener("click", () => shareInvite(band, link));
-      children.push(el("div", { className: "meta invite-link", text: link }));
-      children.push(sheetActions(share, copyLink));
-    }
-  }
-  children.push(el("div", { className: "section-title", text: t("webapp.bands.members") }));
-  children.push(...band.members.map((member) => memberRow(band, member)));
-  if (band.can_manage) {
-    const rename = el("button", { className: "btn", type: "button", text: t("webapp.bands.rename") });
-    rename.addEventListener("click", () => openRenameForm(band));
-    const remove = el("button", { className: "btn secondary", type: "button", text: t("webapp.bands.delete") });
-    remove.addEventListener("click", () => openDeleteBand(band));
-    children.push(sheetActions(rename, remove));
-  } else {
-    children.push(el("div", { className: "meta", text: t("webapp.bands.read_only") }));
-  }
-  return el("div", { className: "card" }, children);
-}
-
-async function renderBands(screen, token) {
-  document.getElementById("meta").textContent = "";
-  if (!canBook()) {
-    screen.replaceChildren(notice(t("webapp.select.hint_readonly")));
-    return;
-  }
-  const { bands } = await api("/bands");
-  if (token !== state.renderToken) return;
-  const create = el("button", { className: "btn", type: "button", text: t("webapp.bands.create") });
-  create.addEventListener("click", openCreateBandForm);
-  const join = el("button", { className: "btn secondary", type: "button", text: t("webapp.bands.join") });
-  join.addEventListener("click", () => openJoinForm());
-  screen.replaceChildren(
-    el("div", { className: "actions toolbar" }, [create, join]),
-    ...(bands.length ? bands.map(bandCard) : [notice(t("webapp.bands.empty"))])
-  );
 }
 
 /* ---------- admin ---------- */
@@ -1552,6 +1494,7 @@ function openPersonSheet(person) {
     write.addEventListener("click", () => openTelegramUser(person.telegram_username));
     buttons.push(write);
   }
+  if (canAdmin()) buttons.push(button("Действия в журнале", () => openJournalFor(person), "btn secondary journal-for"));
   const close = el("button", { className: "btn secondary", type: "button", text: t("webapp.card.close") });
   close.addEventListener("click", closeSheet);
   buttons.push(close);
@@ -1561,7 +1504,8 @@ function openPersonSheet(person) {
     detailRow(t("webapp.profile.study_group"), person.study_group),
     detailRow(t("webapp.profile.club_group"), person.group ? person.group.title : ""),
     detailRow(t("webapp.profile.status"), t(`webapp.admin.status.${person.status}`)),
-    detailRow(t("webapp.profile.roles"), person.roles.map(roleLabel).join(", ")),
+    rolesRow(person.roles),
+    bandsRow(person),
     detailRow(t("webapp.admin.reason_label"), person.moderation_reason),
     detailRow(t("webapp.admin.created"), shortDate(person.created_at.slice(0, 10))),
     personActions(person).length ? null : el("div", { className: "meta", text: t("webapp.admin.no_actions") }),
@@ -1578,7 +1522,7 @@ function personRow(person) {
       el("div", { className: "member-name", text: personName(person) }),
       el("div", { className: "meta", text: [username, person.study_group, groupTitle].filter(Boolean).join(" · ") }),
     ]),
-    el("div", { className: "badges" }, badges.map((text) => el("span", { className: "badge", text }))),
+    el("div", { className: "badges" }, [el("span", { className: "badge", text: badges[0] }), ...person.roles.map(roleBadge)]),
   ]);
   row.addEventListener("click", () => openPersonSheet(person));
   return row;
@@ -1677,35 +1621,13 @@ function openRoleForm(data, role) {
   });
 }
 
-// The scope is chosen here, not in the role: club-wide, or one group (the Admin role is club-wide only).
-function openAssignForm(data, role) {
-  const target = textField(t("webapp.admin.roles.target"), "role-target", "", 100);
-  target.required = true;
-  const scope = el("select", { id: "role-scope" }, [
-    el("option", { value: "", text: t("webapp.admin.roles.scope_club") }),
-    ...(role.is_system ? [] : data.groups.map((group) => el("option", { value: String(group.id), text: group.title }))),
-  ]);
-  const scopeField = { input: scope, field: el("label", {}, [t("webapp.admin.roles.scope"), scope]) };
-  openBandForm({
-    title: `${t("webapp.admin.roles.assign")}: ${role.name}`,
-    fields: [target, scopeField],
-    submitLabel: t("webapp.admin.roles.assign"),
-    errorKey: "webapp.admin.error.action",
-    doneKey: "webapp.admin.roles.added",
-    run: ([who, group]) => api("/admin/role-assignments", {
-      method: "POST",
-      body: { target: who, role_id: role.id, group_id: group ? Number(group) : null },
-    }),
-  });
-}
-
 function holderRow(role, item) {
   const username = item.person.telegram_username ? `@${item.person.telegram_username}` : "";
   const where = item.group ? item.group.title : t("webapp.admin.roles.scope_club");
   const children = [
     el("div", {}, [
-      el("div", { className: "member-name", text: personName(item.person) }),
-      el("div", { className: "meta", text: [username, where].filter(Boolean).join(" · ") }),
+      el("div", { className: "member-name" }, [personLink(item.person, personName(item.person))]),
+      el("div", { className: "meta" }, [username ? personLink(item.person, username) : null, where].filter(Boolean).flatMap((x, i) => (i ? [" · ", x] : [x]))),
     ]),
   ];
   if (!(role.is_system && item.person.telegram_id === state.me.telegram_id)) {
@@ -1891,60 +1813,6 @@ function openDateHoursForm(settings, selectedDate = null) {
   );
 }
 
-let selectedScheduleDate = null;
-
-function scheduleDayControls(data) {
-  const dates = data.days.map((day) => day.date);
-  if (!dates.includes(selectedScheduleDate)) selectedScheduleDate = data.today;
-  const controls = el("section", { className: "schedule-context" });
-  const rail = el("div", { className: "date-rail", "aria-label": t("webapp.date_card.choose") });
-  const summary = el("div", { className: "date-summary" });
-  const buttons = data.days.map(({ date }) => {
-    const hours = data.date_hours[date];
-    const choice = el("button", { type: "button", className: hours ? "different-hours" : "" }, [
-      el("strong", { text: weekdayLabel(date) }), el("span", { text: shortDate(date) }),
-    ]);
-    choice.setAttribute("aria-label", `${weekdayLabel(date)} ${shortDate(date)}${hours ? `, ${t("webapp.admin.settings.date_custom")}` : ""}`);
-    choice.addEventListener("click", () => { selectedScheduleDate = date; update(); });
-    return choice;
-  });
-
-  function update() {
-    buttons.forEach((choice, index) => choice.setAttribute("aria-pressed", String(dates[index] === selectedScheduleDate)));
-    const day = selectedScheduleDate;
-    const hours = data.date_hours[day];
-    const start = hours ? hours.start_minutes : data.window_start_minutes;
-    const end = hours ? hours.end_minutes : data.window_end_minutes;
-    const closed = data.day_closures.some((item) => item.date === day) || start >= end;
-    const heading = el("div", {}, [
-      el("div", { className: "meta", text: `${weekdayLabel(day)} ${shortDate(day)}` }),
-      el("strong", { text: closed ? t("webapp.room_unavailable") : `${minutesToTime(start)}–${minutesToTime(end)}` }),
-      closed ? null : el("div", { className: "meta", text: t(hours ? "webapp.admin.settings.date_custom" : "webapp.admin.settings.date_default") }),
-    ]);
-    summary.replaceChildren(heading);
-    if (can("settings.manage")) {
-      const action = el("button", { type: "button", className: "btn", text: t("webapp.date_card.edit") });
-      action.addEventListener("click", async () => {
-        action.disabled = true;
-        try {
-          const settings = await api("/admin/settings");
-          if (action.isConnected && day === selectedScheduleDate) openDateHoursForm(settings, day);
-        } catch (failure) {
-          toast(loadFailureText(failure), true);
-        } finally {
-          action.disabled = false;
-        }
-      });
-      summary.append(action);
-    }
-  }
-
-  rail.replaceChildren(...buttons);
-  controls.append(rail, summary);
-  update();
-  return controls;
-}
-
 function parseNumber(value) {
   const number = Number(value.replace(",", "."));
   if (!Number.isFinite(number)) throw new ApiError(0, "");
@@ -2049,12 +1917,10 @@ async function renderAdmin(screen, token) {
   const tabs = adminTabs();
   if (!tabs.includes(state.adminTab)) state.adminTab = tabs[0];
   if (state.adminTab === "history") {
-    const views = historyViews();
-    if (!views.includes(state.historyView)) state.historyView = views[0];
-    const actionsMode = state.historyView === "actions";
-    const [page, pending] = await Promise.all([api(actionsMode ? actionsPath() : historyPath()), pendingRequests()]);
+    const pending = await pendingRequests();
+    const body = state.historyMode === "hours" ? await hoursView() : await journalView();
     if (token !== state.renderToken) return;
-    screen.replaceChildren(...adminHead(tabs, pending), ...historySwitch(), ...(actionsMode ? actionsView(page) : historyView(page)));
+    screen.replaceChildren(...adminHead(tabs, pending), historyModeSwitch(), ...body);
   } else if (state.adminTab === "settings") {
     const [settings, pending] = await Promise.all([api("/admin/settings"), pendingRequests()]);
     if (token !== state.renderToken) return;
@@ -2280,7 +2146,11 @@ function renderProfile(screen) {
   cards.push(el("div", { className: "card" }, [
     el("h2", { text: t("webapp.profile.title") }),
     ...rows.map(([label, value]) => el("div", { className: "row" }, [el("span", { text: label }), el("span", { text: value })])),
+    me.registered ? button(L("Изменить", "Edit", "Өзгерту"), () => openProfileForm(me), "btn secondary profile-edit") : null,
   ]));
+  cards.push(languageCard());
+  const warn = profileNameCard(me);
+  if (warn) cards.unshift(warn);
   if (!me.registered) {
     cards.push(notice(t("webapp.profile.not_registered")));
   } else {
@@ -2288,42 +2158,13 @@ function renderProfile(screen) {
     if (badges.length) {
       cards.push(el("div", { className: "card" }, [
         el("h2", { text: t("webapp.profile.roles") }),
-        el("div", { className: "badges" }, badges.map((text) => el("span", { className: "badge", text }))),
+        el("div", { className: "badges" }, me.roles.map(roleBadge)),
       ]));
     }
     if (canBook()) cards.push(notificationSettings(me));
+    cards.push(helpCard());
   }
   screen.replaceChildren(...cards);
-}
-
-function notificationSettings(me) {
-  const form = el("form", { className: "card notification-form" });
-  const changes = el("input", { type: "checkbox" });
-  const reminders = el("input", { type: "checkbox" });
-  changes.checked = me.notifications_enabled;
-  reminders.checked = me.rehearsal_reminders_enabled;
-  const save = el("button", { type: "submit", className: "btn", text: t("webapp.admin.settings.save") });
-  const status = el("div", { className: "meta", role: "status" });
-  form.append(el("h2", { text: t("webapp.profile.notifications") }),
-    el("label", { className: "notification-row" }, [t("webapp.profile.notify_changes"), changes]),
-    el("label", { className: "notification-row" }, [t("webapp.profile.notify_reminders"), reminders]),
-    el("p", { className: "meta", text: t("webapp.profile.notify_hint") }), save, status);
-  form.addEventListener("submit", async (event) => {
-    event.preventDefault();
-    save.disabled = changes.disabled = reminders.disabled = true;
-    try {
-      const updated = await api("/me/notifications", { method: "PUT", body: {
-        notifications_enabled: changes.checked, rehearsal_reminders_enabled: reminders.checked,
-      } });
-      Object.assign(me, updated);
-      status.textContent = t("webapp.admin.settings.saved");
-    } catch (failure) {
-      status.textContent = loadFailureText(failure);
-    } finally {
-      save.disabled = changes.disabled = reminders.disabled = false;
-    }
-  });
-  return form;
 }
 
 function concertBotLink() {
@@ -2350,65 +2191,1948 @@ function concertCard(title, iso, details, status) {
   ]);
 }
 
-async function renderConcerts(screen, token) {
+const HELP_SHOTS = {book: "/webapp/static/help/book.jpg", limit: "/webapp/static/help/limit.jpg", mine: "/webapp/static/help/mine.jpg", contact: "/webapp/static/help/contact.jpg", bands: "/webapp/static/help/bands.jpg", concerts: "/webapp/static/help/concerts.jpg", history: "/webapp/static/help/history.jpg", notify: "/webapp/static/help/notify.jpg"};
+
+/* ---------- helpers the mockup's test server provided ---------- */
+
+// A full name: at least two words, each starting with a capital letter (Kazakh letters included).
+const isFullName = (name) => /^\p{Lu}[\p{Ll}'’-]+(\s\p{Lu}[\p{Ll}'’-]+)+$/u.test(name);
+const fmtMin = (m) => (m % 60 ? (m >= 60 ? `${Math.floor(m / 60)} ч ${m % 60} мин` : `${m} мин`) : `${m / 60} ч`);
+
+// One template for both outcomes of closing time: the rehearsal got shorter or was cancelled (the bot sends the same text).
+function closeNoticeText({ when, who, why, name, outcome, from, to, band }) {
+  const toMin = (value) => timeToMinutes(value);
+  const kept = outcome.kind === "cancel" ? 0 : outcome.pieces.reduce((sum, p) => sum + toMin(p.to) - toMin(p.from), 0);
+  const lost = to - from - kept;
+  const left = outcome.kind === "cancel" ? "" : outcome.pieces.map((p) => `${p.from}–${p.to}`).join(" и ");
+  const back = band && lost > 0 ? ` ${fmtMin(lost)} вернулось в лимит коллектива.` : "";
+  return `Зал занят: ${when}\n${who}: ${why}\nРепетиция ${name}: ${outcome.kind === "cancel" ? "отменена" : outcome.kind === "split" ? `разделена, осталось ${left}` : `сокращена, теперь ${left}`}.${back}\nДругое время можно выбрать в расписании.`;
+}
+/* ---------- small helpers ---------- */
+
+function plural(n, one, few, many) {
+  const mod10 = n % 10, mod100 = n % 100;
+  const word = mod10 === 1 && mod100 !== 11 ? one : mod10 >= 2 && mod10 <= 4 && (mod100 < 12 || mod100 > 14) ? few : many;
+  return `${n} ${word}`;
+}
+const membersCount = (n) => plural(n, "участник", "участника", "участников");
+const fullDate = (iso) => `${shortDate(iso)}.${iso.slice(0, 4)}`;
+
+function button(text, onClick, cls = "btn") {
+  const node = el("button", { className: cls, type: "button", text });
+  node.addEventListener("click", onClick);
+  return node;
+}
+
+function closeButton(text = t("webapp.card.close")) {
+  return button(text, closeSheet, "btn secondary");
+}
+
+function field(label, input) {
+  return el("label", {}, [label, input]);
+}
+
+function input(attrs = {}, value = "") {
+  const node = el("input", { autocomplete: "off", ...attrs });
+  node.value = value;
+  return node;
+}
+
+/* ---------- schedule: own rehearsals on top, special hours in the header ---------- */
+
+function dayHeader(day, data) {
+  const hours = data.date_hours[day.date];
+  const closure = data.day_closures.find((item) => item.date === day.date);
+  const admin = can("settings.manage");
+  const special = Boolean(hours || closure);
+  const th = el("th", { className: [day.date === data.today ? "today" : "", special ? "special" : ""].filter(Boolean).join(" ") });
+  th.dataset.date = day.date;
+  const name = el("span", { className: "day-name" }, [t(`webapp.weekday.${day.weekday}`), " ", shortDate(day.date)]);
+  const chip = closure ? el("span", { className: "hours-chip closed-chip", text: "Закрыто" })
+    : hours ? el("span", { className: "hours-chip", text: `${minutesToTime(hours.start_minutes)}–${minutesToTime(hours.end_minutes)}` })
+      : null;
+  if (state.takeover) {
+    const pick = el("button", { type: "button", className: "day-btn" }, [name, chip, closure ? null : el("span", { className: "day-edit", text: "весь день" })]);
+    pick.addEventListener("click", () => selectWholeDay(day.date, data));
+    th.append(pick);
+    return th;
+  }
+  if (!admin && !special) {
+    th.append(...[name, chip].filter(Boolean));
+    return th;
+  }
+  const open = el("button", { type: "button", className: "day-btn" }, [name, chip]);
+  open.setAttribute("aria-label", `${weekdayLabel(day.date)} ${shortDate(day.date)}: часы работы зала`);
+  open.addEventListener("click", () => openDayInfo(day.date, data));
+  th.append(open);
+  return th;
+}
+
+function selectWholeDay(date, data) {
+  if (data.day_closures.some((item) => item.date === date)) {
+    toast("Этот день уже закрыт целиком");
+    return;
+  }
+  const hours = data.date_hours[date] || { start_minutes: data.window_start_minutes, end_minutes: data.window_end_minutes };
+  let from = hours.start_minutes;
+  if (date === data.today) {
+    const now = timeToMinutes(data.now.slice(11, 16));
+    from = Math.max(from, Math.ceil(now / data.slot_minutes) * data.slot_minutes);
+  }
+  if (from >= hours.end_minutes) return;
+  state.selection = { date, from, to: hours.end_minutes };
+  applySelection();
+}
+
+function scheduleLegend() {
+  return null;
+}
+
+function openDayInfo(date, data) {
+  const hours = data.date_hours[date];
+  const closure = data.day_closures.find((item) => item.date === date);
+  const actions = [];
+  if (can("settings.manage")) actions.push(button("Изменить часы дня", () => openDayHoursFromGrid(date), "btn secondary"));
+  actions.push(button("Понятно", closeSheet));
+  openSheet([
+    el("h2", { text: `${weekdayLabel(date)} ${shortDate(date)}` }),
+    closure ? detailRow("Зал", "закрыт весь день")
+      : detailRow(hours ? "Зал открыт" : "Часы", `${minutesToTime(hours ? hours.start_minutes : data.window_start_minutes)}–${minutesToTime(hours ? hours.end_minutes : data.window_end_minutes)}`),
+    closure ? detailRow("Причина", closure.occupied_by) : null,
+    hours || closure ? detailRow("Обычно", `${minutesToTime(data.window_start_minutes)}–${minutesToTime(data.window_end_minutes)}`) : null,
+    can("settings.manage") ? el("div", { className: "summary sheet-note", text: "Закрыть отдельные часы проще прямо в сетке: «Закрыть время» над таблицей." }) : null,
+    sheetActions(...actions),
+  ]);
+}
+
+async function openDayHoursFromGrid(date) {
+  try {
+    openDateHoursForm(await api("/admin/settings"), date);
+  } catch (failure) {
+    toast(loadFailureText(failure), true);
+  }
+}
+
+function noticeCards(notices) {
+  return notices.map((item) => {
+    const ok = button("Понятно", async () => {
+      await api(`/notices/${item.id}`, { method: "DELETE" });
+      render();
+    }, "btn secondary small");
+    return el("div", { className: "bot-message", role: "status" }, [
+      el("div", { className: "bot-from", text: "Сообщение от бота" }),
+      el("div", { className: "bot-text", text: item.text }),
+      ok,
+    ]);
+  });
+}
+
+function myStrip(data) {
+  const mine = data.bookings.filter((item) => item.is_mine && (item.booking_date > data.today
+    || (item.booking_date === data.today && timeToMinutes(item.end_time) > timeToMinutes(data.now.slice(11, 16)))))
+    .sort((a, b) => (a.booking_date + a.start_time).localeCompare(b.booking_date + b.start_time));
+  if (!mine.length) return null;
+  const chips = mine.map((item) => {
+    const chip = el("button", { type: "button", className: "my-chip" }, [
+      el("strong", { text: `${weekdayLabel(item.booking_date)} ${item.start_time.slice(0, 5)}` }),
+      el("span", { text: ownerLabel(item).replace(`${t("webapp.label.personal")} | `, "Лично · ") }),
+    ]);
+    chip.addEventListener("click", () => {
+      const block = document.querySelector(`.event[data-id="${item.id}"]`);
+      if (block) {
+        block.scrollIntoView({ block: "center", inline: "center", behavior: "smooth" });
+        block.classList.add("spot");
+        setTimeout(() => block.classList.remove("spot"), 1800);
+      }
+      openBookingCard(item);
+    });
+    return chip;
+  });
+  return el("section", { className: "my-strip" }, [
+    el("div", { className: "my-strip-head" }, [el("span", { text: L("Мои репетиции", "My rehearsals", "Менің репетицияларым") }), el("a", { href: "#/mine", text: L("Списком ›", "As a list ›", "Тізіммен ›") })]),
+    el("div", { className: "my-chips" }, chips),
+  ]);
+}
+
+/* ---------- admin: close time right in the grid ---------- */
+
+async function openTakeoverForm() {
+  const selection = state.selection;
+  if (!selection) return;
+  const query = new URLSearchParams({ booking_date: selection.date, start_time: minutesToTime(selection.from), end_time: minutesToTime(selection.to) });
+  let affected;
+  try {
+    affected = (await api(`/priority/preview?${query}`)).bookings;
+  } catch (failure) {
+    toast(sessionAwareMessage(failure, "webapp.takeover.error"), true);
+    return;
+  }
+  const when = `${weekdayLabel(selection.date)} ${shortDate(selection.date)} · ${minutesToTime(selection.from)}–${minutesToTime(selection.to)}`;
+  const reason = input({ type: "text", maxlength: "150", id: "close-reason", placeholder: "Например, мастер-класс" });
+  const presets = el("div", { className: "chips" }, ["Мероприятие клуба", "Уборка", "Ремонт", "Занятие"].map((text) =>
+    button(text, () => { reason.value = text; update(); }, "chip")));
+  const preview = el("div", { className: "bot-message preview" });
+  const error = el("div", { className: "form-error" });
+  const submit = el("button", { className: "btn", type: "submit" });
+  const outcome = (row) => (row.outcome.kind === "cancel" ? "отменится" : `останется ${row.outcome.pieces.map((p) => `${p.from}–${p.to}`).join(" и ")}`);
+  function update() {
+    const why = reason.value.trim() || "(причина)";
+    submit.textContent = affected.length ? `Закрыть и уведомить · ${plural(affected.length, "репетиция", "репетиции", "репетиций")}` : "Закрыть время";
+    if (!affected.length) { preview.hidden = true; return; }
+    const row = affected[0];
+    const name = row.band_name ? `«${row.song_title}» (${row.band_name})` : `«${row.song_title}»`;
+    preview.replaceChildren(
+      el("div", { className: "bot-from", text: `Владельцам придёт в Telegram${affected.length > 1 ? ` · ${affected.length} сообщения, вот первое` : ""}` }),
+      el("div", { className: "bot-text", text: closeNoticeText({ when: `${shortDate(selection.date)} ${minutesToTime(selection.from)}–${minutesToTime(selection.to)}`, who: "Админ клуба", why,
+        name, outcome: row.outcome, from: timeToMinutes(row.start_time), to: timeToMinutes(row.end_time), band: Boolean(row.band_name) }) }),
+    );
+  }
+  reason.addEventListener("input", update);
+  update();
+  const impact = affected.length
+    ? el("div", { className: "affected" }, [
+      el("div", { className: "affected-title", text: "Затронет репетиции" }),
+      ...affected.map((row) => el("div", { className: "affected-row" }, [
+        el("div", {}, [el("strong", { text: row.song_title || t("webapp.song_missing") }), el("span", { className: "meta", text: ` · ${ownerLabel(row)}` })]),
+        el("div", { className: `affected-outcome ${row.outcome.kind}` }, [`${row.start_time.slice(0, 5)}–${row.end_time.slice(0, 5)} → `, el("strong", { text: outcome(row) })]),
+      ])),
+    ])
+    : el("div", { className: "notice", text: "Время свободно, никого не затронет." });
+  const form = el("form", { className: "form close-form" }, [
+    el("h2", { text: "Закрыть время" }),
+    el("div", { className: "summary", text: when }),
+    impact,
+    field("Причина — её увидят в сетке и в сообщении", reason),
+    presets,
+    preview,
+    error,
+    sheetActions(submit, closeButton(t("webapp.form.cancel"))),
+  ]);
+  form.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const title = reason.value.trim();
+    if (!title) { error.textContent = "Укажите причину."; return; }
+    submit.disabled = true;
+    try {
+      await api("/priority", { method: "POST", body: { booking_date: selection.date, start_time: minutesToTime(selection.from), end_time: minutesToTime(selection.to), title } });
+    } catch (failure) {
+      submit.disabled = false;
+      error.textContent = sessionAwareMessage(failure, "webapp.takeover.error");
+      return;
+    }
+    state.selection = null;
+    state.takeover = false;
+    closeSheet();
+    toast(affected.length ? "Время закрыто, сообщения отправлены" : "Время закрыто");
+    render();
+  });
+  openSheet([form]);
+}
+
+/* ---------- bands: a short list, a full screen per band ---------- */
+
+function bandRow(band) {
+  return el("a", { className: "band-row", href: `#/bands/${band.id}` }, [
+    el("span", { className: "avatar", "aria-hidden": "true", text: band.name.slice(0, 1) }),
+    el("div", {}, [
+      el("div", { className: "band-name", text: band.name }),
+      el("div", { className: "meta", text: `${membersCount(band.members.length)} · ${band.group_title}` }),
+    ]),
+    el("span", { className: `role-tag${band.my_role === "лидер" ? " lead" : ""}`, text: band.my_role }),
+    el("span", { className: "chev", "aria-hidden": "true", text: "›" }),
+  ]);
+}
+
+async function renderBands(screen, token) {
+  document.getElementById("meta").textContent = "";
   if (!canBook()) {
-    screen.replaceChildren(notice(t("webapp.open_in_telegram"), true));
+    screen.replaceChildren(lockedNotice());
+    return;
+  }
+  const [{ bands }, club] = await Promise.all([api("/bands"), canAnywhere("bands.manage") ? api("/bands/club") : { bands: [] }]);
+  if (token !== state.renderToken) return;
+  const openId = Number(location.hash.split("/")[2]);
+  const opened = [...bands, ...club.bands].find((band) => band.id === openId);
+  if (opened) {
+    screen.replaceChildren(...bandDetail(opened));
+    return;
+  }
+  const create = button(t("webapp.bands.create"), openCreateBandForm);
+  const join = button(t("webapp.bands.join"), () => openJoinForm(), "btn secondary");
+  screen.replaceChildren(
+    el("div", { className: "actions toolbar" }, [create, join]),
+    ...(bands.length ? [el("div", { className: "section-title", text: "Мои коллективы" }), el("div", { className: "card list" }, bands.map(bandRow))]
+      : [notice(t("webapp.bands.empty"))]),
+    ...(club.bands.length ? [el("div", { className: "section-title", text: "Остальные коллективы клуба" }), el("div", { className: "card list" }, club.bands.map(bandRow))] : []),
+  );
+}
+
+function stat(value, label) {
+  return el("div", { className: "stat" }, [el("strong", { text: value }), el("span", { text: label })]);
+}
+
+function bandDetail(band) {
+  const preview = 4;
+  const left = band.weekly_limit_minutes - band.week_used_minutes;
+  const next = band.upcoming[0];
+  const book = button("Записать репетицию", () => {
+    location.hash = "#/schedule";
+    toast(`Выберите свободное время, в форме — «${band.name}»`);
+  });
+  const actions = [book, button("Пригласить", () => openInviteSheet(band), "btn secondary invite-btn")];
+  if (band.can_manage) actions.push(button("Управление", () => openManageSheet(band), "btn secondary manage-btn"));
+  const rehearsals = band.upcoming.map((item) => {
+    const row = el("button", { type: "button", className: "list-row" }, [
+      el("span", { className: "when" }, [el("strong", { text: `${weekdayLabel(item.booking_date)} ${shortDate(item.booking_date)}` }), el("span", { text: `${item.start_time.slice(0, 5)}–${item.end_time.slice(0, 5)}` })]),
+      el("span", { className: "what", text: item.song_title || t("webapp.song_missing") }),
+      el("span", { className: "chev", "aria-hidden": "true", text: "›" }),
+    ]);
+    row.addEventListener("click", () => openBookingCard(item));
+    return row;
+  });
+  const concerts = band.concerts.map((item) => el("a", { className: "list-row", href: `#/concerts/c/${item.concert_id}` }, [
+    el("span", { className: "when" }, [el("strong", { text: shortDate(item.date) }), el("span", { text: item.title })]),
+    el("span", { className: "what", text: `«${item.number}» · ${item.people} чел.` }),
+    el("span", { className: "chev", "aria-hidden": "true", text: "›" }),
+  ]));
+  const all = button(`Весь состав · ${band.members.length}`, () => openRosterSheet(band), "btn secondary full-roster");
+  return [
+    el("a", { className: "back-link", href: "#/bands", text: "‹ Коллективы" }),
+    el("section", { className: "band-hero" }, [
+      el("div", { className: "band-hero-top" }, [
+        el("span", { className: "avatar big", "aria-hidden": "true", text: band.name.slice(0, 1) }),
+        el("div", {}, [el("h2", { className: "band-title", text: band.name }), el("div", { className: "meta", text: `${band.group_title} · лидер ${band.leader_name} · вы ${band.my_role}` })]),
+      ]),
+      el("div", { className: "band-stats" }, [
+        stat(String(band.members.length), plural(band.members.length, "участник", "участника", "участников").split(" ")[1]),
+        stat(next ? `${weekdayLabel(next.booking_date)} ${next.start_time.slice(0, 5)}` : "—", "следующая"),
+        stat(left > 0 ? formatMinutes(left) : "0", left > 0 ? `лимита из ${formatMinutes(band.weekly_limit_minutes)}` : "лимит исчерпан"),
+      ]),
+      el("div", { className: "band-actions" }, actions),
+    ]),
+    el("section", { className: "card" }, [
+      el("h2", { text: "Ближайшие репетиции" }),
+      ...(rehearsals.length ? rehearsals : [el("div", { className: "empty-line", text: "Пока нет — запишитесь в расписании." })]),
+    ]),
+    el("section", { className: "card" }, [
+      el("h2", { text: "Концерты" }),
+      ...(concerts.length ? concerts : [el("a", { className: "more-link", href: "#/concerts", text: "Подать номер на ближайший концерт ›" })]),
+    ]),
+    el("section", { className: "card" }, [
+      el("h2", { text: `Состав · ${band.members.length}` }),
+      ...band.members.slice(0, preview).map((member) => memberRow(band, member)),
+      band.members.length > preview ? all : null,
+      band.can_manage ? null : el("div", { className: "meta read-only", text: `Состав меняет лидер: ${band.leader_name}` }),
+    ]),
+  ];
+}
+
+function openRosterSheet(band) {
+  openSheet([el("h2", { text: `${band.name} · ${membersCount(band.members.length)}` }), ...band.members.map((member) => memberRow(band, member)), sheetActions(closeButton())]);
+}
+
+function openInviteSheet(band) {
+  const link = inviteLink(band.invite_code);
+  openSheet([
+    el("h2", { text: `Пригласить в «${band.name}»` }),
+    el("div", { className: "summary", text: "Человек откроет ссылку, бот предложит вступить." }),
+    sheetActions(
+      button("Отправить ссылку в Telegram", () => { shareInvite(band, link); toast("Откроется выбор чата в Telegram"); }),
+      button(t("webapp.bands.link_copy"), () => copyText(link, "webapp.bands.link_copied"), "btn secondary"),
+    ),
+    el("div", { className: "section-title", text: "Если ссылка не открывается" }),
+    el("div", { className: "code" }, [el("span", { text: "Код" }), el("strong", { className: "code-value", text: band.invite_code }),
+      button(t("webapp.bands.copy"), () => copyText(band.invite_code), "btn secondary small")]),
+    sheetActions(closeButton()),
+  ]);
+}
+
+function openPickMember(band, title, filter, onPick) {
+  const rows = band.members.filter(filter).map((member) => {
+    const row = el("button", { type: "button", className: "pick-row" }, [
+      el("span", { className: "member-name", text: member.name }), el("span", { className: "meta", text: member.instrument_role }),
+    ]);
+    row.addEventListener("click", () => onPick(member));
+    return row;
+  });
+  openSheet([el("h2", { text: title }), ...rows, sheetActions(button("Назад", () => openManageSheet(band), "btn secondary"))]);
+}
+
+function leaderConfirmText(member) {
+  return fill("webapp.bands.leader_confirm", { name: member.name });
+}
+
+// Under "Что репетируете": the band's concert numbers and recent titles — one tap instead of typing.
+function songChips(song, who) {
+  const box = el("div", { className: "chips song-chips" });
+  const mark = () => box.querySelectorAll(".chip").forEach((chip) => chip.classList.toggle("on", chip.dataset.title === song.value.trim()));
+  async function load() {
+    const personal = who.value === PERSONAL;
+    const { songs } = await api(`/recent-songs?${personal ? "personal=1" : `band_id=${encodeURIComponent(who.value)}`}`);
+    box.replaceChildren(...songs.map((item) => {
+      const chip = el("button", { type: "button", className: "chip" }, [item.title, item.concert ? el("span", { className: "chip-note", text: " · концерт" }) : null]);
+      chip.dataset.title = item.title;
+      chip.addEventListener("click", () => {
+        song.value = chip.classList.contains("on") ? "" : item.title;
+        const purpose = document.getElementById("purpose");
+        if (item.concert && song.value && purpose && !purpose.closest("[hidden]")) purpose.value = "concert";
+        mark();
+      });
+      return chip;
+    }));
+    box.hidden = !songs.length;
+    mark();
+  }
+  who.addEventListener("change", load);
+  song.addEventListener("input", mark);
+  load();
+  return box;
+}
+
+function openManageSheet(band) {
+  const action = (label, value, onClick, danger = false) => {
+    const row = el("button", { type: "button", className: `manage-row${danger ? " danger" : ""}` }, [
+      el("span", {}, [el("span", { className: "member-name", text: label }), value ? el("span", { className: "meta", text: value }) : null]),
+      el("span", { className: "chev", "aria-hidden": "true", text: "›" }),
+    ]);
+    row.addEventListener("click", onClick);
+    return row;
+  };
+  openSheet([
+    el("h2", { text: `Управление · ${band.name}` }),
+    action("Название", band.name, () => openRenameForm(band)),
+    action("Лидер", band.leader_name, () => openPickMember(band, "Кому передать лидерство?", (m) => !m.is_owner, (member) =>
+      openConfirm({ title: t("webapp.bands.make_leader"), text: leaderConfirmText(member), confirmLabel: t("webapp.bands.make_leader"),
+        errorKey: "webapp.bands.member_error", doneKey: "webapp.bands.leader_done", run: () => api(`/bands/${band.id}/owner`, { method: "PATCH", body: { member_id: member.id } }) }))),
+    action("Роли и состав", "нажмите на участника, чтобы сменить роль или убрать", () => openRosterSheet(band)),
+    action(t("webapp.bands.delete"), "будущие брони отменятся", () => openDeleteBand(band), true),
+    sheetActions(closeButton()),
+  ]);
+}
+
+/* ---------- profile: notifications ---------- */
+
+/* ---------- language: Қазақша / Русский / English ---------- */
+const LANGS = [["kz", "Қазақша"], ["ru", "Русский"], ["en", "English"]];
+function chosenLanguage() {
+  try { return localStorage.getItem("aitu-lang") || ""; } catch { return ""; }
+}
+function appLanguage() {
+  return (state.me && state.me.registered && state.me.language) || chosenLanguage() || telegramLanguage();
+}
+function L(ru, en, kz) {
+  const lang = appLanguage();
+  return lang === "en" ? en : lang === "kz" ? kz : ru;
+}
+async function setLanguage(lang) {
+  try { localStorage.setItem("aitu-lang", lang); } catch {}
+  if (state.me && state.me.registered) {
+    try {
+      await api("/me/language", { method: "PUT", body: { language: lang } });
+    } catch (failure) {
+      toast(failureDetail(failure) || t("webapp.error.load"), true);
+      return;
+    }
+  }
+  if (state.me) state.me.language = lang;
+  await loadStrings(lang);
+  await render();
+}
+function languageSwitch() {
+  const current = appLanguage();
+  return el("div", { className: "segments lang-switch", role: "group", "aria-label": "Тіл · Язык · Language" }, LANGS.map(([code, label]) => {
+    const item = el("button", { type: "button", className: `segment${code === current ? " active" : ""}`, text: label });
+    item.lang = code === "kz" ? "kk" : code;
+    item.setAttribute("aria-pressed", String(code === current));
+    item.addEventListener("click", () => setLanguage(code));
+    return item;
+  }));
+}
+function languageCard() {
+  return el("section", { className: "card lang-card" }, [el("h2", {}, [L("Язык", "Language", "Тіл")]), languageSwitch()]);
+}
+
+const REMINDER_OPTIONS = [
+  ["evening", "Накануне в 20:00", "Day before, 20:00", "Алдыңғы күні 20:00"], ["180", "За 3 ч", "3 h before", "3 сағат бұрын"],
+  ["120", "За 2 ч", "2 h before", "2 сағат бұрын"], ["60", "За 1 ч", "1 h before", "1 сағат бұрын"], ["30", "За 30 мин", "30 min before", "30 минут бұрын"],
+];
+const reminderLabel = (option) => L(option[1], option[2], option[3]);
+
+function notifySwitch(checked) {
+  const node = el("input", { type: "checkbox", role: "switch", className: "switch" });
+  node.checked = Boolean(checked);
+  return node;
+}
+
+function notifyRow(title, sub, control, designed = false) {
+  const subNode = el("span", { className: "meta", text: sub });
+  const row = el("label", { className: "notify-row" }, [
+    el("span", {}, [el("span", { className: "notify-title" }, [title, null]), subNode]),
+    control,
+  ]);
+  row.sub = subNode;
+  return row;
+}
+
+function notificationSettings(me) {
+  const master = notifySwitch(me.notifications_enabled);
+  const bands = notifySwitch(me.band_notifications_enabled);
+  const reminders = notifySwitch(me.rehearsal_reminders_enabled);
+  let offsets = [...(me.reminder_offsets || ["evening", "120"])];
+  const status = el("div", { className: "notify-status", role: "status" });
+  const offNote = el("div", { className: "notice error off-note", text: L("Бот сейчас ничего не присылает, даже если вашу бронь перенесут или отменят. Настройки ниже сохранены и заработают, когда включите сообщения.", "The bot sends nothing now, even if your booking is moved or cancelled. The settings below are saved and start working when you turn messages on.", "Бот қазір ештеңе жібермейді, броньыңыз ауыстырылса не болдырылмаса да. Төмендегі баптаулар сақталған, хабарламаларды қосқанда іске қосылады.") });
+  const reminderRow = notifyRow(L("Напоминания о репетициях", "Rehearsal reminders", "Репетиция туралы еске салу"), "", reminders);
+  const chipButtons = REMINDER_OPTIONS.map((option) => {
+    const [value] = option;
+    const chip = el("button", { type: "button", className: "chip", text: reminderLabel(option) });
+    chip.addEventListener("click", () => {
+      if (chip.disabled) return;
+      if (offsets.includes(value)) {
+        if (offsets.length === 1) { toast("Оставьте хотя бы одно время или выключите напоминания"); return; }
+        offsets = offsets.filter((item) => item !== value);
+      } else offsets.push(value);
+      save(null);
+    });
+    return { chip, value };
+  });
+  const chips = el("div", { className: "chips reminder-chips" }, [...chipButtons.map((item) => item.chip)]);
+  const group = el("div", { className: "notify-group" }, [
+    notifyRow(L("Коллективы", "Bands", "Ұжымдар"), L("приглашения, вступление, смена роли", "invites, joining, role changes", "шақырулар, қосылу, рөл ауысуы"), bands, true),
+    reminderRow,
+    chips,
+    notifyRow(L("Переносы и отмены броней", "Moves and cancellations", "Броньды ауыстыру мен болдырмау"), L("в том числе когда админ закрыл время; отдельно не отключаются", "including when an admin closes the room; cannot be turned off separately", "әкімші уақытты жапқанда да; бөлек өшірілмейді"), el("span", { className: "always", text: L("всегда", "always", "әрқашан") })),
+  ]);
+  function sync() {
+    const on = master.checked;
+    group.classList.toggle("off", !on);
+    bands.disabled = reminders.disabled = !on;
+    offNote.hidden = on;
+    chips.hidden = !reminders.checked;
+    for (const { chip, value } of chipButtons) {
+      chip.classList.toggle("on", offsets.includes(value));
+      chip.setAttribute("aria-pressed", String(offsets.includes(value)));
+      chip.disabled = !on;
+    }
+    const order = REMINDER_OPTIONS.map(([value]) => value).filter((value) => offsets.includes(value));
+    reminderRow.sub.textContent = reminders.checked ? order.map((value) => reminderLabel(REMINDER_OPTIONS.find(([v]) => v === value)).toLowerCase()).join(", ") : L("выключены", "off", "өшірулі");
+  }
+  async function save(changed) {
+    sync();
+    status.textContent = "Сохраняю…";
+    try {
+      const updated = await api("/me/notifications", { method: "PUT", body: {
+        notifications_enabled: master.checked, rehearsal_reminders_enabled: reminders.checked, band_notifications_enabled: bands.checked, reminder_offsets: offsets,
+      } });
+      Object.assign(me, updated);
+      const now = new Date();
+      status.textContent = `✓ Сохранено в ${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`;
+    } catch (failure) {
+      if (changed) changed.checked = !changed.checked;
+      sync();
+      status.textContent = loadFailureText(failure);
+    }
+  }
+  for (const node of [master, bands, reminders]) node.addEventListener("change", () => save(node));
+  sync();
+  return el("section", { className: "card notify" }, [
+    el("h2", { text: L("Уведомления в Telegram", "Telegram notifications", "Telegram хабарламалары") }),
+    el("label", { className: "notify-row master" }, [el("span", { className: "notify-title", text: L("Сообщения от бота", "Bot messages", "Бот хабарламалары") }), master]),
+    offNote,
+    group,
+    status,
+  ]);
+}
+
+/* ---------- concerts: announce, apply, list for ДСВР, history ---------- */
+
+const HISTORY_SOURCE = {
+  club: { text: "Концерт клуба", cls: "st-confirmed" },
+  own: { text: "Добавлено вами", cls: "st-personal" },
+};
+
+function photoPicker(onFiles, label = "+ Фото") {
+  const picker = el("input", { type: "file", accept: "image/*", multiple: "" });
+  picker.addEventListener("change", () => {
+    const urls = [...picker.files].map((file) => URL.createObjectURL(file));
+    if (urls.length) onFiles(urls);
+    picker.value = "";
+  });
+  return el("label", { className: "photo-add" }, [label, picker]);
+}
+
+function photoStrip(urls) {
+  return urls.length ? el("div", { className: "photos" }, urls.map((src) => el("img", { src, alt: "Фото с выступления" }))) : null;
+}
+
+function historyCard(item) {
+  const key = item.source;
+  const add = photoPicker(async (photos) => {
+    await api("/history/photos", { method: "POST", body: { key: item.key, photos } });
+    toast(plural(photos.length, "фото добавлено", "фото добавлены", "фото добавлено"));
+    render();
+  });
+  return el("article", { className: `card concert-card history-${key}` }, [
+    el("time", { datetime: item.event_date, className: "meta", text: [fullDate(item.event_date), item.event_location].filter(Boolean).join(" · ") }),
+    el("h3", { text: item.event_title }),
+    el("p", { className: "meta", text: [item.band_name, item.song_title, item.instrument_role].filter(Boolean).join(" · ") }),
+    photoStrip(item.photos),
+    el("div", { className: "history-foot" }, [el("span", { className: `status ${HISTORY_SOURCE[key].cls}`, text: HISTORY_SOURCE[key].text }), add]),
+  ]);
+}
+
+function historyText(items) {
+  return items.map((item, index) => `${index + 1}. ${fullDate(item.event_date)} — ${item.event_title}${item.event_location ? `, ${item.event_location}` : ""}${item.instrument_role ? ` (${item.instrument_role})` : ""}`).join("\n");
+}
+
+function historySummary(items) {
+  const club = items.filter((item) => item.source === "club").length;
+  return el("section", { className: "card gpa-summary" }, [
+    el("div", { className: "gpa-figure" }, [el("strong", { text: String(items.length) }), el("span", { text: ` ${plural(items.length, "выступление", "выступления", "выступлений").replace(/^\d+ /, "")} за учебный год` })]),
+    el("p", { className: "meta", text: `Концерты клуба (${club}) появляются здесь сами. Другие мероприятия, за которые дают соцGPA, добавьте вручную — список пригодится, когда будете подавать.` }),
+    sheetActions(button("Скопировать списком", () => copyText(historyText(items), "webapp.bands.copied"), "btn secondary copy-history")),
+  ]);
+}
+
+function openAddEventForm() {
+  const title = input({ type: "text", maxlength: "120", placeholder: "Например, День студента" });
+  const date = input({ type: "date", max: "2026-12-08" });
+  const place = input({ type: "text", maxlength: "120" });
+  const role = input({ type: "text", maxlength: "80", placeholder: "вокал, гитара, ведущий…" });
+  let photos = [];
+  const thumbs = el("div", { className: "photos" });
+  const picker = photoPicker((urls) => { photos = photos.concat(urls); thumbs.replaceChildren(...photos.map((src) => el("img", { src, alt: "" }))); }, "Выбрать фото");
+  const error = el("div", { className: "form-error" });
+  const form = el("form", { className: "form" }, [
+    el("h2", { text: "Добавить мероприятие" }),
+    field("Название", title),
+    field("Дата", date),
+    field("Место", place),
+    field("Что вы делали", role),
+    el("div", { className: "photo-field" }, [el("span", {}, ["Фото"]), picker, thumbs]),
+    error,
+    sheetActions(el("button", { className: "btn", type: "submit", text: "Добавить в историю" }), closeButton(t("webapp.form.cancel"))),
+  ]);
+  form.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    if (!title.value.trim() || !date.value) { error.textContent = "Укажите название и дату."; return; }
+    await api("/history", { method: "POST", body: { title: title.value.trim(), date: date.value, location: place.value.trim(), role: role.value.trim(),
+      kind: "own", photos } });
+    closeSheet();
+    toast("Добавлено в историю");
+    render();
+  });
+  openSheet([form]);
+}
+
+const NUMBER_STATUS = {
+  submitted: ["Подан", "st-open"], review: ["На отборе", "st-pending"], passed: ["Прошёл", "st-confirmed"],
+  rework: ["Доработать", "st-pending"], rejected: ["Не прошёл", "st-own"],
+};
+const STAGE_STEPS = [
+  ["applications", "Приём"], ["review", "Отбор"], ["published", "Список"], ["order", "Порядок"], ["done", "Концерт"],
+];
+
+function numberStatus(status) {
+  const [text, cls] = NUMBER_STATUS[status] || NUMBER_STATUS.submitted;
+  return el("span", { className: `status ${cls}`, text });
+}
+
+function stageStepper(concert) {
+  const at = STAGE_STEPS.findIndex(([key]) => key === concert.stage);
+  const dates = { applications: `до ${shortDate(concert.deadline)}`, review: "по видео", published: "прошедших", order: concert.dress ? `ген. ${concert.dress === concert.date ? concert.dress_from : shortDate(concert.dress)}` : "время позже", done: shortDate(concert.date) };
+  return el("ol", { className: "stepper" }, STAGE_STEPS.map(([key, label], index) => el("li", { className: index < at ? "past" : index === at ? "now" : "" }, [
+    el("span", { className: "dot", "aria-hidden": "true" }), el("strong", { text: label }), el("span", { text: dates[key] }),
+  ])));
+}
+
+function concertRow(item, admin) {
+  const stageText = { applications: `Приём номеров до ${shortDate(item.deadline)}`, review: "Идёт отбор", published: "Список прошедших готов", order: item.dress ? `Порядок генеральной ${shortDate(item.dress)}` : "Порядок номеров готов", done: "Прошёл" };
+  return el("a", { className: "card concert-link", href: `#/concerts/c/${item.id}` }, [
+    el("div", { className: "meta", text: `${fullDate(item.date)}, ${item.time} · ${item.location}` }),
+    el("h3", { text: item.title }),
+    el("div", { className: "concert-tags" }, [
+      el("span", { className: `status ${item.accepts ? "st-open" : "st-personal"}`, text: stageText[item.stage] }),
+      admin ? el("span", { className: "status st-personal", text: plural(item.numbers, "номер", "номера", "номеров") }) : null,
+      ...item.my_numbers.map((n) => el("span", { className: `status ${NUMBER_STATUS[n.status][1]}`, text: `«${n.title}» · ${NUMBER_STATUS[n.status][0].toLowerCase()}` })),
+    ]),
+  ]);
+}
+
+const LIMIT_ROLES = ["вокал", "гитара", "бас", "барабаны", "клавишные"];
+
+function openCreateConcertForm() {
+  const title = input({ type: "text", maxlength: "120", placeholder: "Например, Весенний концерт" });
+  const date = input({ type: "date", min: "2026-12-09" });
+  const time = input({ type: "time", step: "1800" }, "18:00");
+  const place = input({ type: "text", maxlength: "120" }, "Актовый зал");
+  const deadline = input({ type: "date", min: "2026-12-08" });
+  const dress = input({ type: "date", min: "2026-12-08" });
+  const dressFrom = input({ type: "time", step: "900" });
+  const dressTo = input({ type: "time", step: "900" });
+  const defaults = { "вокал": 2, "гитара": 2, "бас": 2, "барабаны": 0, "клавишные": 0 };
+  const limitInputs = LIMIT_ROLES.map((role) => {
+    const node = input({ type: "number", min: "0", max: "9", inputmode: "numeric", "aria-label": role }, defaults[role] ? String(defaults[role]) : "");
+    node.placeholder = "без лимита";
+    return { role, node };
+  });
+  const error = el("div", { className: "form-error" });
+  const form = el("form", { className: "form" }, [
+    el("h2", { text: "Новый концерт" }),
+    field("Название", title),
+    el("div", { className: "two" }, [field("Дата", date), field("Начало", time)]),
+    field("Место", place),
+    field("Приём номеров до", deadline),
+    el("fieldset", { className: "limits-field" }, [el("legend", { text: "Генеральная — если уже известна" }), field("День", dress), el("div", { className: "two" }, [field("С", dressFrom), field("До", dressTo)])]),
+    el("fieldset", { className: "limits-field" }, [
+      el("legend", {}, ["Номеров на человека"]),
+      ...limitInputs.map(({ role, node }) => el("label", { className: "limit-row" }, [el("span", { text: role }), node])),
+    ]),
+    error,
+    sheetActions(el("button", { className: "btn", type: "submit", text: "Создать концерт" }), closeButton(t("webapp.form.cancel"))),
+  ]);
+  form.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    if (!title.value.trim() || !date.value || !deadline.value) { error.textContent = "Заполните название, дату концерта и срок приёма номеров."; return; }
+    if (!(deadline.value < date.value) || (dress.value && !(deadline.value < dress.value && dress.value <= date.value))) { error.textContent = "Порядок дат: приём номеров → генеральная → концерт."; return; }
+    if (dress.value && (!dressFrom.value || !dressTo.value || dressFrom.value >= dressTo.value)) { error.textContent = "Укажите время генеральной: с и до."; return; }
+    const limits = Object.fromEntries(limitInputs.map(({ role, node }) => [role, Number(node.value) || 0]));
+    const { id } = await api("/concerts", { method: "POST", body: { title: title.value.trim(), date: date.value, time: time.value, location: place.value.trim(), deadline: deadline.value, dress: dress.value || null, dress_from: dressFrom.value || null, dress_to: dressTo.value || null, limits } });
+    closeSheet();
+    toast("Концерт создан");
+    location.hash = `#/concerts/c/${id}`;
+  });
+  openSheet([form]);
+}
+
+function openApplyForm(concert) {
+  const who = el("select", {}, [...concert.my_bands.map((band) => el("option", { value: String(band.id), text: band.name })), el("option", { value: "solo", text: "Сольно — только я" })]);
+  const title = input({ type: "text", maxlength: "120", placeholder: "Песня или название номера" });
+  const video = videoPicker();
+  const people = el("div", { className: "people-checks" });
+  const warning = el("div", { className: "name-warning" });
+  const error = el("div", { className: "form-error" });
+  const submit = el("button", { className: "btn", type: "submit", text: "Подать номер" });
+  let checks = [];
+  const used = (member) => concert.loads[`${member.id}|${member.category}`] || 0;
+  const limitOf = (member) => concert.limits[member.category] || 0;
+  function fillPeople() {
+    const band = concert.my_bands.find((item) => String(item.id) === who.value);
+    const list = band ? band.members : [{ ...concert.me, role: "вокал", category: "вокал", is_me: true }];
+    checks = list.map((member) => {
+      const box = el("input", { type: "checkbox" });
+      box.checked = true;
+      box.disabled = !band;
+      box.addEventListener("change", warn);
+      const limit = limitOf(member);
+      const load = el("span", { className: "meta", text: limit ? `${member.role} · ${used(member)} из ${limit}` : member.role });
+      return { box, member, row: el("label", { className: "check-row" }, [box, el("span", { text: member.name }), load]) };
+    });
+    people.replaceChildren(el("div", { className: "people-head", text: band ? "Состав номера" : "Выступаете вы" }), ...checks.map((c) => c.row));
+    warn();
+  }
+  function warn() {
+    const chosen = checks.filter(({ box }) => box.checked);
+    const over = chosen.filter(({ member }) => limitOf(member) && used(member) >= limitOf(member));
+    checks.forEach(({ member, row }) => row.classList.toggle("over", Boolean(limitOf(member) && used(member) >= limitOf(member))));
+    const bad = chosen.filter(({ member }) => !isFullName(member.name)).map(({ member }) => member.name);
+    const lines = [];
+    if (over.length) lines.push(`Лимит: ${over.map(({ member }) => `${member.name} уже в ${used(member)} номерах как ${member.category}`).join("; ")} (не больше ${limitOf(over[0].member)}). Снимите отметку или замените человека.`);
+    if (bad.length) lines.push(`Без имени и фамилии: ${bad.join(", ")}. В список для ДСВР их не внесут — попросите обновить профиль.`);
+    warning.replaceChildren(...lines.map((text) => el("div", { text })));
+    submit.disabled = over.length > 0;
+  }
+  who.addEventListener("change", fillPeople);
+  fillPeople();
+  const form = el("form", { className: "form" }, [
+    el("h2", { text: `Номер на «${concert.title}»` }),
+    el("div", { className: "summary", text: `Приём до ${shortDate(concert.deadline)}, потом отбор по видео. Кто прошёл — увидите здесь и в Telegram.` }),
+    field("Кто выступает", who),
+    field("Номер", title),
+    video.node,
+    people,
+    warning,
+    error,
+    sheetActions(submit, closeButton(t("webapp.form.cancel"))),
+  ]);
+  form.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const chosen = checks.filter(({ box }) => box.checked);
+    if (!title.value.trim()) { error.textContent = "Напишите, что будете исполнять."; return; }
+    if (!video.value()) { error.textContent = "Добавьте видео — по нему проходит отбор."; return; }
+    if (!chosen.length) { error.textContent = "Отметьте хотя бы одного участника."; return; }
+    try {
+      await api(`/concerts/${concert.id}/applications`, { method: "POST", body: { band_id: who.value === "solo" ? null : Number(who.value), title: title.value.trim(),
+        video: video.value(), member_ids: chosen.map(({ member }) => member.id) } });
+    } catch (failure) {
+      error.textContent = failure.detail || "Не получилось подать номер.";
+      return;
+    }
+    closeSheet();
+    toast("Номер подан");
+    render();
+  });
+  openSheet([form]);
+}
+
+function openNumberSheet(application) {
+  openSheet([
+    el("h2", { text: `«${application.title}»` }),
+    el("div", { className: "summary", text: `${application.band_name} · подал(а) ${application.by}` }),
+    el("div", { className: "number-head" }, [numberStatus(application.status), application.video ? videoLink(application) : null]),
+    application.comment ? el("div", { className: "review-comment", text: application.comment }) : null,
+    ...application.people.map((p) => el("div", { className: "member static" }, [
+      el("div", {}, [el("div", { className: "member-name" }, [personLink({ telegram_id: p.telegram_id, name: p.name, telegram_username: p.telegram_username })]), el("div", { className: "meta", text: `${p.role} · ${p.study_group}` })]),
+      p.full_name ? null : el("span", { className: "status st-pending", text: "нет полного имени" }),
+    ])),
+    sheetActions(closeButton()),
+  ]);
+}
+
+function openResubmitForm(concert, application) {
+  const video = videoPicker();
+  const error = el("div", { className: "form-error" });
+  const form = el("form", { className: "form" }, [
+    el("h2", {}, [`Новое видео: «${application.title}»`]),
+    el("div", { className: "review-comment", text: application.comment }),
+    video.node,
+    el("div", { className: "summary", text: "Номер вернётся на отбор, решение придёт сообщением." }),
+    error,
+    sheetActions(el("button", { className: "btn", type: "submit", text: "Отправить на отбор" }), closeButton(t("webapp.form.cancel"))),
+  ]);
+  form.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    if (!video.value()) { error.textContent = "Добавьте новое видео."; return; }
+    await api(`/concerts/${concert.id}/resubmit`, { method: "POST", body: { id: application.id, video: video.value() } });
+    closeSheet();
+    toast("Номер снова на отборе");
+    render();
+  });
+  openSheet([form]);
+}
+
+function videoPicker() {
+  const link = input({ type: "url", placeholder: "Ссылка: YouTube, Google Диск, Яндекс Диск" });
+  return { node: field("Видео номера", link), value: () => link.value.trim() };
+}
+
+function videoLink(application) {
+  const link = el("a", { className: "video-link", href: "#", text: "▶ Видео" });
+  link.addEventListener("click", (event) => { event.preventDefault(); toast(`Откроется ссылка: ${application.video}`); });
+  return link;
+}
+
+function openDsvrSheet(concert) {
+  const source = concert.program.length ? concert.program : concert.applications;
+  const rows = new Map();
+  for (const application of source) {
+    for (const p of application.people) {
+      const row = rows.get(p.id) || { ...p, numbers: [], roles: [] };
+      row.numbers.push(application.title);
+      if (p.role && !row.roles.includes(p.role)) row.roles.push(p.role);
+      rows.set(p.id, row);
+    }
+  }
+  const list = [...rows.values()].sort((a, b) => a.name.localeCompare(b.name, "ru"));
+  const bad = list.filter((p) => !p.full_name);
+  const table = el("table", { className: "dsvr" }, [
+    el("thead", {}, [el("tr", {}, ["№", "ФИО", "Группа", "Инструмент"].map((text) => el("th", { text })))]),
+    el("tbody", {}, list.map((p, index) => el("tr", { className: p.full_name ? "" : "bad" }, [
+      el("td", { text: String(index + 1) }), el("td", { text: p.full_name ? p.name : `${p.name} — нет ФИО` }), el("td", { text: p.study_group }), el("td", { text: p.roles.join(", ") }),
+    ]))),
+  ]);
+  const tsv = ["№\tФИО\tГруппа\tИнструмент", ...list.map((p, index) => `${index + 1}\t${p.name}\t${p.study_group}\t${p.roles.join(", ")}`)].join("\n");
+  openSheet([
+    el("h2", {}, ["Список для ДСВР"]),
+    el("div", { className: "summary", text: `${concert.title}, ${fullDate(concert.date)} · ${plural(list.length, "человек", "человека", "человек")} · ${plural(source.length, "номер", "номера", "номеров")}${concert.program.length ? " (прошедшие отбор)" : " (все поданные, отбор ещё не прошёл)"}` }),
+    bad.length ? el("div", { className: "name-warning", text: `${bad.length} без имени и фамилии — список с ними не примут.` }) : null,
+    el("div", { className: "scroll-x" }, [table]),
+    sheetActions(
+      button("Скопировать для таблицы", () => copyText(tsv, "webapp.bands.copied")),
+      bad.length ? button(`Попросить указать ФИО · ${bad.length}`, () => toast("Бот попросит их обновить имя в профиле"), "btn secondary") : null,
+      closeButton(),
+    ),
+  ]);
+}
+
+async function concertStep(concert, step, body = {}) {
+  try {
+    await api(`/concerts/${concert.id}/${step}`, { method: "POST", body });
+  } catch (failure) {
+    toast(failure.detail || "Не получилось", true);
+    return false;
+  }
+  await render();
+  return true;
+}
+
+function reviewRow(concert, application) {
+  const comment = input({ type: "text", maxlength: "200", placeholder: "Комментарий участникам" }, application.comment);
+  comment.hidden = !["rework", "rejected"].includes(application.status);
+  const choices = [["passed", "Прошёл"], ["rework", "Доработать"], ["rejected", "Не прошёл"]].map(([status, label]) => {
+    const chip = button(label, () => concertStep(concert, "decision", { id: application.id, status, comment: comment.value.trim() }), `chip${application.status === status ? " on" : ""}`);
+    chip.setAttribute("aria-pressed", String(application.status === status));
+    return chip;
+  });
+  comment.addEventListener("change", () => concertStep(concert, "decision", { id: application.id, status: application.status, comment: comment.value.trim() }));
+  return el("div", { className: "review-row" }, [
+    el("div", { className: "review-top" }, [
+      el("div", {}, [el("strong", { text: `«${application.title}»` }), el("div", { className: "meta", text: `${application.band_name} · ${application.people.length} чел.` })]),
+      videoLink(application),
+    ]),
+    el("div", { className: "chips" }, choices),
+    el("div", { className: "form" }, [comment]),
+  ]);
+}
+
+function orderEditor(concert) {
+  const ids = concert.program.map((a) => a.id);
+  const move = (index, delta) => {
+    const next = [...ids];
+    [next[index], next[index + delta]] = [next[index + delta], next[index]];
+    concertStep(concert, "order", { ids: next });
+  };
+  return concert.program.map((application, index) => el("div", { className: "order-row" }, [
+    el("span", { className: "order-n", text: String(index + 1) }),
+    el("div", {}, [el("strong", { text: `«${application.title}»` }), el("div", { className: "meta", text: application.band_name })]),
+    el("div", { className: "order-move" }, [
+      Object.assign(button("↑", () => move(index, -1), "chip"), { disabled: index === 0, ariaLabel: "Выше" }),
+      Object.assign(button("↓", () => move(index, 1), "chip"), { disabled: index === ids.length - 1, ariaLabel: "Ниже" }),
+    ]),
+  ]));
+}
+
+function programList(concert) {
+  return concert.program.map((application, index) => el("div", { className: `order-row${application.mine ? " mine" : ""}` }, [
+    el("span", { className: "order-n", text: String(index + 1) }),
+    el("div", {}, [el("strong", { text: `«${application.title}»` }), el("div", { className: "meta", text: application.band_name })]),
+  ]));
+}
+
+function adminStagePanel(concert) {
+  const pending = concert.applications.filter((a) => ["review", "submitted"].includes(a.status)).length;
+  if (concert.stage === "applications") {
+    return el("section", { className: "card stage-panel" }, [
+      el("h2", { text: `Поданные номера · ${concert.applications.length}` }),
+      ...concert.applications.map((a) => numberLine(a)),
+      sheetActions(button("Закрыть приём и начать отбор", () => concertStep(concert, "stage", { stage: "review" }), "btn secondary")),
+    ]);
+  }
+  if (concert.stage === "review") {
+    const publish = button(pending ? `Осталось решить: ${pending}` : "Опубликовать список прошедших", () => concertStep(concert, "publish"), "btn publish-btn");
+    publish.disabled = pending > 0;
+    return el("section", { className: "card stage-panel" }, [
+      el("h2", {}, [`Отбор по видео · ${concert.applications.length - pending} из ${concert.applications.length}`]),
+      ...concert.applications.map((a) => reviewRow(concert, a)),
+      el("div", { className: "summary sheet-note", text: "После публикации каждому придёт сообщение: прошёл номер или нет, с комментарием." }),
+      sheetActions(publish),
+    ]);
+  }
+  if (concert.stage === "published") {
+    return el("section", { className: "card stage-panel" }, [
+      el("h2", {}, ["Порядок номеров"]),
+      ...orderEditor(concert),
+      el("div", { className: "summary sheet-note", text: "Порядок можно опубликовать заранее и поправить на генеральной — участники получат обновление. В день генеральной у всех сверху расписания будет плашка с порядком." }),
+      sheetActions(button("Опубликовать порядок", () => concertStep(concert, "order-publish"), "btn order-publish")),
+    ]);
+  }
+  if (concert.stage === "order") {
+    return el("section", { className: "card stage-panel" }, [
+      el("h2", { text: `Порядок · ${concert.program.length}` }),
+      ...orderEditor(concert),
+      el("div", { className: "summary sheet-note", text: "Порядок опубликован. Поменяли — нажмите «Сообщить об изменениях», придёт тем, чьё место сдвинулось." }),
+      sheetActions(button("Сообщить об изменениях", () => concertStep(concert, "order-publish"), "btn secondary order-publish")),
+    ]);
+  }
+  return el("section", { className: "card stage-panel" }, [el("h2", { text: `Программа · ${concert.program.length}` }), ...programList(concert)]);
+}
+
+function numberLine(application) {
+  const row = el("button", { type: "button", className: "list-row" }, [
+    el("span", { className: "when" }, [el("strong", { text: `«${application.title}»` }), el("span", { text: application.band_name })]),
+    numberStatus(application.status),
+    el("span", { className: "chev", "aria-hidden": "true", text: "›" }),
+  ]);
+  row.addEventListener("click", () => openNumberSheet(application));
+  return row;
+}
+
+function concertDetail(concert, admin) {
+  const actions = [];
+  if (concert.accepts && concert.my_bands) actions.push(button("Подать номер", () => openApplyForm(concert), "btn apply-btn"));
+  if (admin) actions.push(button("Список для ДСВР", () => openDsvrSheet(concert), `btn ${actions.length ? "secondary " : ""}dsvr-btn`));
+  const mine = concert.applications;
+  const myPlace = concert.order_published ? concert.program.findIndex((a) => a.mine) : -1;
+  const sections = [
+    el("a", { className: "back-link", href: "#/concerts", text: "‹ Концерты" }),
+    el("section", { className: "card concert-hero" }, [
+      el("div", { className: "meta", text: `${fullDate(concert.date)}, ${concert.time} · ${concert.location}` }),
+      el("h2", { className: "band-title", text: concert.title }),
+      stageStepper(concert),
+      dressLine(concert, admin),
+      actions.length ? sheetActions(...actions) : null,
+    ]),
+  ];
+  if (admin) sections.push(adminStagePanel(concert));
+  else {
+    if (myPlace >= 0) {
+      const item = concert.program[myPlace];
+      sections.push(el("section", { className: "card my-place" }, [
+        el("div", { className: "meta", text: concert.dress ? `Генеральная — ${dressText(concert)}` : "Порядок на генеральной" }),
+        el("div", { className: "place-n", text: `${myPlace + 1}-й номер` }),
+        el("div", { text: `«${item.title}»${myPlace ? `, после «${concert.program[myPlace - 1].title}»` : ", открываете концерт"}` }),
+      ]));
+    }
+    sections.push(el("section", { className: "card" }, [
+      el("h2", { text: "Ваши номера" }),
+      ...(mine.length ? mine.map((a) => el("div", {}, [numberLine(a), a.comment ? el("div", { className: "review-comment", text: a.comment }) : null,
+        a.status === "rework" && concert.stage === "review" ? button("Отправить новое видео", () => openResubmitForm(concert, a), "btn secondary resubmit-btn") : null]))
+        : [el("div", { className: "empty-line", text: concert.accepts ? "Пока нет — подайте номер кнопкой выше." : "Вы не участвуете в этом концерте." })]),
+    ]));
+    if (concert.program.length) {
+      sections.push(el("section", { className: "card" }, [
+        el("h2", { text: concert.order_published ? "Порядок на генеральной" : `Прошли отбор · ${concert.program.length}` }),
+        ...programList(concert),
+      ]));
+    }
+  }
+  return sections;
+}
+
+async function renderConcerts(screen, token) {
+  document.getElementById("meta").textContent = "";
+  if (!canBook()) {
+    screen.replaceChildren(lockedNotice());
+    return;
+  }
+  const admin = canAnywhere("events.manage");
+  const parts = location.hash.split("/");
+  if (parts[2] === "c") {
+    const concert = await api(`/concerts/${parts[3]}`);
+    if (token !== state.renderToken) return;
+    screen.replaceChildren(...concertDetail(concert, admin));
     return;
   }
   const tabs = ["upcoming", "applications", "history"];
-  const requested = location.hash.split("/")[2];
-  const active = tabs.includes(requested) ? requested : "upcoming";
+  const labels = { upcoming: "Ближайшие", applications: "Мои номера", history: "История" };
+  const active = tabs.includes(parts[2]) ? parts[2] : "upcoming";
   const data = await api("/concerts");
   if (token !== state.renderToken) return;
-
-  const subnav = el("nav", { className: "concert-nav", "aria-label": t("webapp.more.concerts") }, tabs.map((tab) => {
-    const link = el("a", { href: `#/concerts/${tab}`, text: t(`webapp.concerts.${tab}`) });
+  const subnav = el("nav", { className: "concert-nav", "aria-label": "Разделы концертов" }, tabs.map((tab) => {
+    const link = el("a", { href: `#/concerts/${tab}`, text: labels[tab] });
     if (tab === active) link.setAttribute("aria-current", "page");
     return link;
   }));
-  const cards = data[active].map((item) => {
-    if (active === "upcoming") {
-      const deadline = item.accepts_applications && item.deadline
-        ? `${t("webapp.concerts.deadline")} ${shortDate(item.deadline)}` : null;
-      return concertCard(item.title, item.date, [item.location, deadline],
-        t(item.accepts_applications ? "webapp.concerts.open" : "webapp.concerts.closed"));
-    }
-    const source = active === "applications" ? "submitted" : item.source;
-    return concertCard(item.event_title, item.event_date,
-      [item.event_location, item.band_name, item.song_title, item.instrument_role], t(`webapp.concerts.${source}`));
-  });
-  const bot = active === "history" ? null : concertBotLink();
-  screen.replaceChildren(
-    el("h2", { className: "screen-heading", text: t("webapp.more.concerts") }),
-    subnav,
-    ...(active === "history" ? [el("p", { className: "meta concert-hint", text: t("webapp.concerts.history_hint") })] : []),
-    ...(cards.length ? cards : [notice(t(`webapp.concerts.${active}_empty`))]),
-    ...(bot ? [el("div", { className: "card concert-card" }, [
-      el("p", { className: "meta", text: t("webapp.concerts.bot_hint") }), bot,
-    ])] : []),
-  );
+  let body = [];
+  if (active === "upcoming") {
+    body = [
+      admin ? el("div", { className: "actions toolbar" }, [button("Создать концерт", openCreateConcertForm, "btn create-concert")]) : null,
+      ...data.upcoming.map((item) => concertRow(item, admin)),
+    ];
+  } else if (active === "applications") {
+    body = data.applications.length ? data.applications.map((item) => el("a", { className: "card concert-link", href: `#/concerts/c/${item.concert_id}` }, [
+      el("div", { className: "meta", text: `${fullDate(item.concert_date)} · ${item.concert_title}` }),
+      el("h3", { text: `«${item.title}»` }),
+      el("div", { className: "meta", text: `${item.band_name} · ${item.people.length} чел. · подал(а) ${item.by}` }),
+      numberStatus(item.status),
+      item.comment ? el("div", { className: "review-comment", text: item.comment }) : null,
+    ])) : [notice("Вы пока не участвуете ни в одном номере. Подать номер можно в карточке концерта.")];
+  } else if (active === "history") {
+    body = [
+      el("div", { className: "actions toolbar" }, [button("Добавить мероприятие", openAddEventForm, "btn add-event")]),
+      ...(data.history.length ? [historySummary(data.history), ...data.history.map(historyCard)] : [notice(t("webapp.concerts.history_empty"))]),
+    ];
+  }
+  screen.replaceChildren(el("h2", { className: "screen-heading", text: "Концерты клуба" }), subnav, ...body.filter(Boolean));
 }
 
 function renderMore(screen) {
   document.getElementById("meta").textContent = "";
-  const links = [];
-  if (canBook()) {
-    links.push(el("div", { className: "card more-card" }, [
-      el("a", { className: "more-link", href: "#/concerts", text: t("webapp.more.concerts") }),
-      el("p", { className: "meta", text: t("webapp.more.concerts_hint") }),
-    ]));
+  if (!canAdmin()) {
+    screen.replaceChildren(notice(t("webapp.open_in_telegram")));
+    return;
   }
-  if (canAdmin()) {
-    const available = adminTabs();
-    const buttons = available.map((tab) => {
-      const link = el("a", { className: "more-link", href: "#/admin", text: t(`webapp.admin.tab.${tab}`) });
-      link.addEventListener("click", () => { state.adminTab = tab; });
-      return link;
+  const buttons = adminTabs().map((tab) => {
+    const link = el("a", { className: "more-link", href: "#/admin", text: t(`webapp.admin.tab.${tab}`) });
+    link.addEventListener("click", () => { state.adminTab = tab; });
+    return link;
+  });
+  screen.replaceChildren(el("h2", { className: "screen-heading", text: t("webapp.nav.admin") }), el("div", { className: "card more-card" }, buttons));
+}
+
+/* ---------- profile: name and study group ---------- */
+
+function profileNameCard(me) {
+  if (!me.registered || isFullName(`${me.first_name || ""} ${me.last_name || ""}`.trim())) return null;
+  return el("section", { className: "card profile-warn" }, [
+    el("h2", { text: "Укажите имя и фамилию" }),
+    el("p", { text: "Сейчас в профиле не полное имя. В списки выступающих для ДСВР вносят только с именем и фамилией." }),
+    button("Исправить", () => openProfileForm(me)),
+  ]);
+}
+
+function openProfileForm(me) {
+  const first = input({ type: "text", maxlength: "40", autocomplete: "given-name" }, me.first_name || "");
+  const last = input({ type: "text", maxlength: "40", autocomplete: "family-name" }, me.last_name || "");
+  const group = input({ type: "text", maxlength: "12" }, me.study_group || "");
+  const error = el("div", { className: "form-error" });
+  const form = el("form", { className: "form" }, [
+    el("h2", {}, ["Имя и группа"]),
+    field("Имя", first), field("Фамилия", last), field("Учебная группа", group),
+    error,
+    sheetActions(el("button", { className: "btn", type: "submit", text: "Сохранить" }), closeButton(t("webapp.form.cancel"))),
+  ]);
+  form.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const cap = (value) => value.trim().replace(/^./, (c) => c.toUpperCase());
+    const values = [first.value, last.value].map(cap);
+    if (values.some((value) => value.length < 2)) { error.textContent = "Напишите и имя, и фамилию."; return; }
+    if (values.some(looksLikeGroup)) { error.textContent = "Похоже на учебную группу — её укажите в поле ниже."; return; }
+    if (!/^[A-Za-zА-ЯЁа-яё-]+$/.test(values.join(""))) { error.textContent = "В имени и фамилии — только буквы."; return; }
+    if (!group.value.trim()) { error.textContent = "Укажите учебную группу."; return; }
+    await api("/me", { method: "PUT", body: { first_name: values[0], last_name: values[1], study_group: group.value.trim().toUpperCase() } });
+    state.me = await loadMe();
+    closeSheet();
+    toast("Профиль обновлён");
+    render();
+  });
+  openSheet([form]);
+}
+
+/* ---------- first visit: real name, then a band ---------- */
+
+function looksLikeGroup(value) {
+  return /\d/.test(value) || /^[A-ZА-ЯЁ]{2,4}-?$/.test(value.trim());
+}
+
+function renderOnboarding(screen) {
+  document.getElementById("meta").textContent = "";
+  const ob = state.onboard || (state.onboard = { step: 1, first: "", last: "", group: "", path: "", code: "", band: "", role: "" });
+  const progress = el("div", { className: "steps", "aria-label": `Шаг ${Math.min(ob.step, 2)} из 2` }, [1, 2].map((n) => el("span", { className: n <= ob.step ? "on" : "" })));
+  if (ob.step === 1) {
+    const first = input({ type: "text", maxlength: "40", autocomplete: "given-name", id: "ob-first" }, ob.first);
+    const last = input({ type: "text", maxlength: "40", autocomplete: "family-name", id: "ob-last" }, ob.last);
+    const group = input({ type: "text", maxlength: "12", placeholder: L("Например, SE-2203", "e.g. SE-2203", "Мысалы, SE-2203"), id: "ob-group" }, ob.group);
+    const error = el("div", { className: "form-error" });
+    const form = el("form", { className: "form onboarding" }, [
+      languageSwitch(),
+      progress,
+      ob.invite ? el("div", { className: "invite-banner" }, [
+        el("span", { text: `${ob.invite.from} приглашает вас в коллектив` }), el("strong", { text: `«${ob.invite.band}»` }),
+        el("span", { text: "Сначала представьтесь — потом вступите в один шаг." }),
+      ]) : null,
+      el("h2", { className: "ob-title", text: L("Как вас зовут?", "What is your name?", "Атыңыз кім?") }),
+      el("p", { className: "ob-lead", text: L("Имя и фамилия как в документах. По ним клуб подаёт списки выступающих в ДСВР — с ником или группой вместо имени вас не внесут.", "First and last name as in your documents. The club sends lists of performers to the student affairs office (ДСВР) by these names — a nickname or a group name will not be accepted.", "Құжаттағыдай атыңыз бен тегіңіз. Клуб өнер көрсетушілер тізімін ДСВР-ге осы бойынша тапсырады — лақап атпен не топ атымен тізімге енгізілмейді.") }),
+      field(L("Имя", "First name", "Аты"), first), field(L("Фамилия", "Last name", "Тегі"), last), field(L("Учебная группа", "Study group", "Оқу тобы"), group),
+      error,
+      el("div", { className: "actions" }, [el("button", { className: "btn wide", type: "submit", text: L("Дальше", "Next", "Әрі қарай") })]),
+    ]);
+    form.addEventListener("submit", (event) => {
+      event.preventDefault();
+      const cap = (value) => value.trim().replace(/^./, (c) => c.toUpperCase());
+      const values = [first.value, last.value].map(cap);
+      if (values.some((value) => value.length < 2)) { error.textContent = "Напишите и имя, и фамилию."; return; }
+      if (values.some(looksLikeGroup)) { error.textContent = "Похоже на учебную группу. Её укажите в поле «Учебная группа», а здесь — имя и фамилию."; return; }
+      if (!/^[A-Za-zА-ЯЁа-яё-]+$/.test(values.join(""))) { error.textContent = "В имени и фамилии — только буквы."; return; }
+      if (!group.value.trim()) { error.textContent = "Укажите учебную группу."; return; }
+      Object.assign(ob, { first: values[0], last: values[1], group: group.value.trim().toUpperCase(), step: 2 });
+      render();
     });
-    links.push(el("div", { className: "card more-card" }, [el("h2", { text: t("webapp.nav.admin") }), ...buttons]));
+    screen.replaceChildren(form);
+    return;
   }
-  screen.replaceChildren(el("h2", { className: "screen-heading", text: t("webapp.nav.more") }),
-    ...(links.length ? links : [notice(t("webapp.open_in_telegram"))]));
+  if (ob.step === 2) {
+    const error = el("div", { className: "form-error" });
+    const role = input({ type: "text", maxlength: "60", placeholder: "вокал, гитара, танец…", id: "ob-role" }, ob.role);
+    const back = button("Назад", () => { ob.step = 1; render(); }, "btn secondary");
+    async function finish(body) {
+      try {
+        const result = await api("/register", { method: "POST", body: { first_name: ob.first, last_name: ob.last, study_group: ob.group, instrument_role: role.value.trim(), ...body } });
+        ob.step = 3;
+        ob.joined = result.joined;
+        ob.created = Boolean(body.band_name);
+        state.me = await loadMe();
+        render();
+      } catch (failure) {
+        error.textContent = failure.detail || "Не получилось. Попробуйте ещё раз.";
+      }
+    }
+    if (ob.invite) {
+      const other = button("Не сейчас — выбрать другое", () => { ob.invite = null; render(); }, "link-btn");
+      const form = el("form", { className: "form onboarding" }, [
+        progress,
+        el("h2", { className: "ob-title", text: `Вступить в «${ob.invite.band}»?` }),
+        el("p", { className: "ob-lead", text: `${ob.invite.members}. Брони коллектива будут видны всем участникам, и записать репетицию может любой из вас. В составе появитесь, когда админ одобрит заявку.` }),
+        field("Ваша роль в коллективе", role),
+        error,
+        el("div", { className: "actions" }, [el("button", { className: "btn", type: "submit", text: "Вступить" }), back]),
+        other,
+      ]);
+      form.addEventListener("submit", (event) => {
+        event.preventDefault();
+        ob.role = role.value;
+        finish({ band_code: ob.invite.code });
+      });
+      screen.replaceChildren(form);
+      return;
+    }
+    const options = [
+      ["create", "Создать свой коллектив", "остальных позовёте ссылкой"],
+      ["solo", "Пока репетирую один", "коллектив можно создать или найти позже"],
+      ["code", "Присоединиться к коллективу", "по ссылке или коду от лидера"],
+    ];
+    const extra = el("div", { className: "ob-extra" });
+    const code = input({ type: "text", maxlength: "12", placeholder: "Например, FDF02C31" }, ob.code);
+    const bandName = input({ type: "text", maxlength: "60" }, ob.band);
+    const cards = options.map(([value, label, sub]) => {
+      const radio = el("input", { type: "radio", name: "ob-path", value });
+      radio.checked = ob.path === value;
+      radio.addEventListener("change", () => { ob.path = value; showExtra(); });
+      return el("label", { className: "owner-opt ob-option" }, [radio, el("span", { className: "owner-name", text: label }), el("span", { className: "owner-extra", text: sub })]);
+    });
+    function showExtra() {
+      extra.replaceChildren(...(ob.path === "code" ? [field("Код от лидера коллектива", code), el("p", { className: "ob-lead", text: "Если лидер прислал ссылку — просто откройте её, код подставится сам." }), field("Ваша роль", role)]
+        : ob.path === "create" ? [field("Название коллектива", bandName), field("Ваша роль", role)] : []));
+    }
+    showExtra();
+    const form = el("form", { className: "form onboarding" }, [
+      progress,
+      el("h2", { className: "ob-title", text: `${ob.first}, с кем репетируете?` }),
+      el("p", { className: "ob-lead", text: "Играете вместе — бронируйте от коллектива: время видно всем участникам, и записать может любой из вас." }),
+      el("div", { className: "owner-list" }, cards),
+      extra,
+      error,
+      el("div", { className: "actions" }, [el("button", { className: "btn", type: "submit", text: "Готово" }), back]),
+    ]);
+    form.addEventListener("submit", (event) => {
+      event.preventDefault();
+      Object.assign(ob, { code: code.value, band: bandName.value, role: role.value });
+      if (!ob.path) { error.textContent = "Выберите один из вариантов."; return; }
+      if (ob.path === "code" && !code.value.trim()) { error.textContent = "Введите код от лидера коллектива."; return; }
+      if (ob.path === "create" && !bandName.value.trim()) { error.textContent = "Придумайте название коллектива."; return; }
+      finish({ band_code: ob.path === "code" ? code.value : null, band_name: ob.path === "create" ? bandName.value.trim() : null });
+    });
+    screen.replaceChildren(form);
+    return;
+  }
+}
+
+function renderWelcome(screen) {
+  const ob = state.onboard;
+  const go = button("Открыть расписание", () => { state.onboard = null; render(); });
+  screen.replaceChildren(el("section", { className: "card welcome" }, [
+    el("h2", { className: "ob-title", text: `Заявка отправлена, ${state.me.first_name}` }),
+    el("p", { className: "ob-lead pending-lead", text: "Админ клуба проверит имя и группу — обычно в течение дня. Когда одобрят, придёт сообщение в Telegram и откроется бронирование. Пока можно осмотреться." }),
+    el("p", { className: "ob-lead", text: ob && ob.created ? `Коллектив «${ob.joined}» появится, когда одобрят заявку, — тогда и пригласите остальных.`
+      : ob && ob.joined ? `В «${ob.joined}» вас добавят, когда одобрят заявку, — участникам придёт сообщение.` : "Коллектив можно создать или найти во вкладке «Коллективы» после одобрения." }),
+    sheetActions(go),
+  ]));
+}
+
+/* ---------- round 4: icons, roles, people links, journal, dress date ---------- */
+
+const NAV_SVG = {
+  schedule: '<rect x="3.5" y="5" width="17" height="15.5" rx="2.5"/><path d="M3.5 10h17M8 3v4M16 3v4"/><path d="M7.5 14h2M11 14h2M14.5 14h2M7.5 17h2M11 17h2"/>',
+  concerts: '<path d="M2.5 4h19M2.5 20.5h19"/><path d="M4 4h6.5c-.2 4.2-1.5 7.4-4 9.3 1.3 2 2 4.4 2.2 7.2H4z"/><path d="M20 4h-6.5c.2 4.2 1.5 7.4 4 9.3-1.3 2-2 4.4-2.2 7.2H20z"/>',
+  bands: '<circle cx="9" cy="8" r="3.2"/><path d="M3 19.5c.6-3.3 3-5.2 6-5.2s5.4 1.9 6 5.2"/><path d="M15.5 5.2a3 3 0 0 1 0 5.6M17.5 14.6c1.8.7 3 2.4 3.5 4.9"/>',
+  me: '<circle cx="12" cy="8.5" r="3.7"/><path d="M4.5 20c1-3.8 4-5.8 7.5-5.8s6.5 2 7.5 5.8"/>',
+  more: '<path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/>',
+  mine: '<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/>',
+};
+
+function navIcon(name) {
+  const span = el("span", { className: "nav-icon", "aria-hidden": "true" });
+  span.innerHTML = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${NAV_SVG[name] || ""}</svg>`;
+  return span;
+}
+
+/* Role badge: tap (or hover on a computer) shows what the role allows. */
+function rolePermissions(role) {
+  if (role.is_system) return ["Все права в клубе"];
+  return (role.permissions || []).map(permissionLabel);
+}
+
+function closeRolePop() {
+  document.querySelectorAll(".role-info").forEach((node) => node.remove());
+  document.querySelectorAll(".role-badge[aria-expanded=true]").forEach((node) => node.setAttribute("aria-expanded", "false"));
+}
+
+function roleBadge(role) {
+  const perms = rolePermissions(role);
+  const node = el("button", { type: "button", className: "badge role-badge", title: perms.join("\n") }, [roleLabel(role), el("span", { className: "role-i", "aria-hidden": "true", text: "i" })]);
+  node.setAttribute("aria-expanded", "false");
+  node.addEventListener("click", (event) => {
+    event.stopPropagation();
+    const host = node.closest(".member, .row, .card");
+    const next = host.nextElementSibling;
+    const already = next && next.classList.contains("role-info") && next.dataset.for === roleLabel(role);
+    closeRolePop();
+    if (already) return;
+    const info = el("div", { className: "role-info" }, [
+      el("div", { className: "role-info-head" }, [el("strong", { text: roleLabel(role) }), el("span", { text: role.group ? `только в группе «${role.group.title}»` : "во всём клубе" })]),
+      el("ul", {}, perms.map((text) => el("li", { text }))),
+    ]);
+    info.dataset.for = roleLabel(role);
+    info.addEventListener("click", (e) => e.stopPropagation());
+    host.after(info);
+    node.setAttribute("aria-expanded", "true");
+  });
+  return node;
+}
+
+function rolesRow(roles) {
+  if (!roles.length) return null;
+  return el("div", { className: "row roles-row" }, [el("span", { text: t("webapp.profile.roles") }), el("span", { className: "badges" }, roles.map(roleBadge))]);
+}
+
+function bandsRow(person) {
+  if (!person.bands || !person.bands.length) return null;
+  return el("div", { className: "row" }, [el("span", { text: "Коллективы" }),
+    el("span", { text: person.bands.map((b) => `${b.name} (${b.role}${b.lead ? ", лидер" : ""})`).join(", ") })]);
+}
+
+/* A name or @tag that opens the person's card. */
+function personLink(person, text) {
+  const node = el("button", { type: "button", className: "person-link", text: text || person.name || personName(person) });
+  node.addEventListener("click", (event) => { event.stopPropagation(); openPersonById(person.telegram_id); });
+  if (person.telegram_username) node.title = `@${person.telegram_username}`;
+  return node;
+}
+
+async function openPersonById(tid) {
+  try {
+    const record = await api(`/people/${tid}`);
+    if (record) (canAdmin() ? openPersonSheet : openPublicPerson)(record);
+  } catch (failure) {
+    toast(loadFailureText(failure), true);
+  }
+}
+
+/* Role assignment: pick a person from the list, search on top. */
+async function openAssignForm(data, role) {
+  const { users } = await api("/admin/users?status=approved");
+  const search = el("input", { type: "search", className: "assign-search", placeholder: "Имя, @тег или учебная группа", autocomplete: "off" });
+  const scope = el("select", { id: "role-scope" }, [
+    el("option", { value: "", text: t("webapp.admin.roles.scope_club") }),
+    ...(role.is_system ? [] : data.groups.map((group) => el("option", { value: String(group.id), text: group.title }))),
+  ]);
+  const submit = el("button", { className: "btn", type: "submit", text: "Выберите человека" });
+  submit.disabled = true;
+  const error = el("div", { className: "form-error" });
+  let chosen = null;
+  const has = (u) => u.roles.some((r) => r.id === role.id && (r.group ? String(r.group.id) : "") === scope.value);
+  const rows = users.map((u) => {
+    const radio = el("input", { type: "radio", name: "assign-who", value: String(u.telegram_id) });
+    const note = el("span", { className: "owner-extra" });
+    const row = el("label", { className: "owner-opt assign-opt" }, [radio, el("span", { className: "owner-name", text: personName(u) }), note]);
+    radio.addEventListener("change", () => { chosen = u; refresh(); });
+    return { u, radio, note, row, text: `${personName(u)} ${u.telegram_username || ""} ${u.study_group}`.toLowerCase() };
+  });
+  function refresh() {
+    const q = search.value.trim().toLowerCase().replace(/^@/, "");
+    let shown = 0;
+    for (const entry of rows) {
+      const already = has(entry.u);
+      entry.row.hidden = Boolean(q) && !entry.text.includes(q);
+      if (!entry.row.hidden) shown += 1;
+      entry.radio.disabled = already;
+      entry.row.classList.toggle("blocked", already);
+      entry.note.textContent = [entry.u.telegram_username ? `@${entry.u.telegram_username}` : "без тега", entry.u.study_group, already ? "уже есть" : ""].filter(Boolean).join(" · ");
+      if (already && chosen === entry.u) chosen = null;
+      entry.radio.checked = chosen === entry.u;
+    }
+    empty.hidden = shown > 0;
+    submit.disabled = !chosen;
+    const where = scope.value ? `: ${scope.selectedOptions[0].text}` : "";
+    submit.textContent = chosen ? `Выдать «${role.name}${where}» — ${personName(chosen)}` : "Выберите человека";
+  }
+  const empty = el("div", { className: "empty-line", text: "Никого не нашлось. Человек должен сначала открыть приложение и зарегистрироваться." });
+  search.addEventListener("input", refresh);
+  scope.addEventListener("change", refresh);
+  const form = el("form", { className: "form" }, [
+    el("h2", {}, [`${t("webapp.admin.roles.assign")}: ${role.name}`]),
+    search,
+    el("div", { className: "owner-list long assign-list" }, [...rows.map((entry) => entry.row), empty]),
+    el("label", {}, [t("webapp.admin.roles.scope"), scope]),
+    error,
+    sheetActions(submit, closeButton(t("webapp.form.cancel"))),
+  ]);
+  form.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    if (!chosen) return;
+    try {
+      await api("/admin/role-assignments", { method: "POST", body: { target: String(chosen.telegram_id), role_id: role.id, group_id: scope.value ? Number(scope.value) : null } });
+    } catch (failure) {
+      error.textContent = failure.detail || "Не получилось выдать роль.";
+      return;
+    }
+    closeSheet();
+    toast(t("webapp.admin.roles.added"));
+    render();
+  });
+  refresh();
+  openSheet([form]);
+  setTimeout(() => search.focus(), 50);
+}
+
+/* Journal: every change in the club, filtered by kind of event, person or text. */
+const JOURNAL_TYPES = [["", "Все"], ["booking", "Брони"], ["member", "Состав"], ["band", "Коллективы"], ["role", "Роли"], ["user", "Заявки"], ["concert", "Концерты"], ["settings", "Настройки"]];
+const JOURNAL_LABEL = Object.fromEntries(JOURNAL_TYPES);
+
+function journalState() {
+  return state.journal || (state.journal = { type: "", q: "", person: null });
+}
+
+function openJournalFor(person) {
+  closeSheet();
+  state.journal = { type: "", q: "", person: { telegram_id: person.telegram_id, name: personName(person) } };
+  state.adminTab = "history";
+  state.historyMode = "journal";
+  if (location.hash === "#/admin") render();
+  else location.hash = "#/admin";
+}
+
+function journalDay(iso) {
+  const day = iso.slice(0, 10);
+  if (day === "2026-12-08") return "Сегодня";
+  if (day === "2026-12-07") return "Вчера";
+  return fullDate(day);
+}
+
+function journalRow(item) {
+  const parts = item.parts.map((part) => (typeof part === "string" ? part : part.person ? personLink(part.person) : el("strong", { text: `«${part.band}»` })));
+  return el("div", { className: `journal-row jt-${item.type}` }, [
+    el("span", { className: "journal-time", text: item.at.slice(11, 16) }),
+    el("div", {}, [
+      el("div", { className: "journal-text" }, [item.actor && item.actor.telegram_id ? personLink(item.actor) : el("strong", { text: item.actor ? item.actor.name : "Система" }), " ", ...parts]),
+      el("span", { className: "journal-type", text: JOURNAL_LABEL[item.type] }),
+    ]),
+  ]);
+}
+
+async function journalView() {
+  const js = journalState();
+  const list = el("div", { className: "journal-list" });
+  const chips = el("div", { className: "chips journal-types" });
+  const search = el("input", { type: "search", placeholder: "Имя, @тег, коллектив или слово", autocomplete: "off" });
+  search.value = js.q;
+  const who = el("div", { className: "journal-person" });
+  async function load() {
+    const params = new URLSearchParams();
+    if (js.type) params.set("type", js.type);
+    if (js.q.trim()) params.set("q", js.q.trim());
+    if (js.person) params.set("person", String(js.person.telegram_id));
+    const data = await api(`/admin/journal?${params}`);
+    chips.replaceChildren(...JOURNAL_TYPES.map(([value, label]) => {
+      const chip = button(label, () => { js.type = value; load(); }, `chip${js.type === value ? " on" : ""}`);
+      chip.setAttribute("aria-pressed", String(js.type === value));
+      return chip;
+    }));
+    who.replaceChildren(...(js.person ? [el("span", {}, ["Только с участием ", el("strong", { text: js.person.name })]),
+      button("Показать всех", () => { js.person = null; load(); }, "link-btn")] : []));
+    who.hidden = !js.person;
+    const groups = [];
+    for (const item of data.items) {
+      const day = journalDay(item.at);
+      if (!groups.length || groups[groups.length - 1].day !== day) groups.push({ day, items: [] });
+      groups[groups.length - 1].items.push(item);
+    }
+    list.replaceChildren(...(groups.length ? groups.map((g) => el("section", { className: "card journal-day" }, [el("h3", { text: g.day }), ...g.items.map(journalRow)]))
+      : [notice("Ничего не нашлось. Сбросьте фильтры.")]));
+  }
+  let timer = null;
+  search.addEventListener("input", () => { js.q = search.value; clearTimeout(timer); timer = setTimeout(load, 250); });
+  await load();
+  return [el("div", { className: "form admin-filters journal-filters" }, [search]), chips, who, list];
+}
+
+/* Dress rehearsal: may be unknown when the concert is created. */
+function dressText(concert) {
+  if (!concert.dress) return "";
+  const sameDay = concert.dress === concert.date;
+  return `${sameDay ? "в день концерта" : fullDate(concert.dress)}, ${concert.dress_from}–${concert.dress_to}`;
+}
+
+function dressLine(concert, admin) {
+  if (concert.stage === "done") return null;
+  const text = concert.dress ? `Генеральная — ${dressText(concert)}` : "Генеральная — время пока не назначено";
+  return el("div", { className: `dress-line${concert.dress ? "" : " unknown"}` }, [
+    el("span", { text: concert.dress || admin ? text : `${text}, придёт сообщение` }),
+    admin ? button(concert.dress ? "Перенести" : "Назначить", () => openDressForm(concert), "link-btn dress-btn") : null,
+  ]);
+}
+
+function openDressForm(concert) {
+  const shift = (time, minutes) => minutesToTime(timeToMinutes(time) + minutes);
+  const day = input({ type: "date", min: "2026-12-08", max: concert.date }, concert.dress || "");
+  const from = input({ type: "time", step: "900" }, concert.dress_from || shift(concert.time, -180));
+  const to = input({ type: "time", step: "900" }, concert.dress_to || shift(concert.time, -60));
+  const error = el("div", { className: "form-error" });
+  const before = button(`В день концерта, ${shift(concert.time, -180)}–${shift(concert.time, -60)}`, () => {
+    day.value = concert.date; from.value = shift(concert.time, -180); to.value = shift(concert.time, -60);
+  }, "chip dress-quick");
+  const passed = concert.applications.filter((a) => a.status === "passed");
+  const people = new Set(passed.flatMap((a) => a.people.map((p) => p.id))).size;
+  const form = el("form", { className: "form" }, [
+    el("h2", {}, [concert.dress ? "Перенести генеральную" : "Время генеральной"]),
+    el("div", { className: "summary", text: `${concert.title}: ${fullDate(concert.date)}, ${concert.time} · ${concert.location}` }),
+    el("div", { className: "chips" }, [before]),
+    field("День", day),
+    el("div", { className: "two" }, [field("С", from), field("До", to)]),
+    el("div", { className: "summary", text: people ? `Сообщение получат ${plural(people, "участник", "участника", "участников")} прошедших номеров.` : "Сообщение получат участники, когда номера пройдут отбор." }),
+    error,
+    sheetActions(el("button", { className: "btn", type: "submit", text: concert.dress ? "Перенести и уведомить" : "Назначить и уведомить" }), closeButton(t("webapp.form.cancel"))),
+  ]);
+  form.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    if (!day.value || !from.value || !to.value) { error.textContent = "Укажите день и время."; return; }
+    if (from.value >= to.value) { error.textContent = "Конец генеральной — позже начала."; return; }
+    if (day.value === concert.date && to.value > concert.time) { error.textContent = `Генеральная должна закончиться до начала концерта (${concert.time}).`; return; }
+    await api(`/concerts/${concert.id}/dress`, { method: "POST", body: { dress: day.value, from: from.value, to: to.value } });
+    closeSheet();
+    toast("Время генеральной сохранено");
+    render();
+  });
+  openSheet([form]);
+}
+
+function scheduleLegendNew(data) {
+  const hasSpecial = Object.keys(data.date_hours).length || data.day_closures.length;
+  if (state.takeover) return null;
+  return el("div", { className: "legend" }, [
+    el("span", { className: "legend-item" }, [el("span", { className: "swatch mine-swatch" }), "ваши"]),
+    el("span", { className: "legend-item" }, [el("span", { className: "swatch off-swatch" }), "нельзя забронировать"]),
+    hasSpecial ? el("span", { className: "legend-item" }, [el("span", { className: "hours-chip", text: "12:00–18:00" }), "особые часы"]) : null,
+  ]);
+}
+
+/* ---------- round 5: limit plaque, public person card, dress-day banner ---------- */
+
+function nextMonday(iso) {
+  const day = new Date(`${iso}T12:00:00`);
+  day.setDate(day.getDate() + ((8 - day.getDay()) % 7 || 7));
+  return day.toISOString().slice(0, 10);
+}
+
+// Shown in the booking form when the band's weekly limit does not cover the selection.
+function limitPlaque(status, selection, bandName, box, submit) {
+  const need = selection.to - selection.from;
+  const left = status.remaining_minutes;
+  submit.disabled = false;
+  submit.textContent = t("webapp.form.submit");
+  box.className = "limits";
+  if (left >= need) {
+    box.replaceChildren(`Осталось на неделе: ${formatMinutes(left)} из ${formatMinutes(status.limit_minutes)}`);
+    return;
+  }
+  const reset = nextMonday(selection.date);
+  const used = `Использовано ${formatMinutes(status.used_minutes)} из ${formatMinutes(status.limit_minutes)}`;
+  if (status.can_exceed) {
+    box.className = "limits limit-plaque warn";
+    box.replaceChildren(
+      el("strong", { text: `Сверх лимита «${bandName}»` }),
+      el("span", { text: `${used} — с этой бронью станет ${formatMinutes(status.used_minutes + need)}. У вас есть право обходить лимит: бронь пройдёт, в журнале будет пометка «сверх лимита».` }),
+    );
+    submit.textContent = "Записать сверх лимита";
+    return;
+  }
+  box.className = "limits limit-plaque stop";
+  const parts = [
+    el("strong", { text: left <= 0 ? `У «${bandName}» закончился лимит на эту неделю` : `Не хватает лимита «${bandName}»` }),
+    el("span", { text: left <= 0 ? `${used}. Новый лимит — с понедельника, ${fullDate(reset)}.` : `Нужно ${formatMinutes(need)}, осталось ${formatMinutes(left)}. ${used}.` }),
+  ];
+  if (left > 0) {
+    parts.push(button(`Сократить до ${formatMinutes(left)}`, () => {
+      state.selection = { ...selection, to: selection.from + left };
+      closeSheet();
+      renderSelectionBar();
+      render().then(openBookingForm);
+    }, "btn secondary limit-fix"));
+  } else if (reset <= state.data.days[state.data.days.length - 1].date) {
+    parts.push(el("span", { className: "limit-next", text: `Понедельник ${shortDate(reset)} уже виден в расписании — можно выбрать время там.` }));
+  }
+  box.replaceChildren(...parts);
+  submit.disabled = true;
+  submit.textContent = "Лимит исчерпан";
+}
+
+// Anyone may open a person's card by name or @tag: to write to them about a rehearsal or a number.
+function openPublicPerson(person) {
+  const name = personName(person);
+  const actions = [];
+  if (person.telegram_username && person.telegram_id !== (state.me && state.me.telegram_id)) {
+    actions.push(button("Написать в Telegram", () => openTelegramUser(person.telegram_username)));
+  }
+  actions.push(closeButton());
+  openSheet([
+    el("h2", {}, [name]),
+    detailRow("Telegram", person.telegram_username ? `@${person.telegram_username}` : "нет @тега"),
+    detailRow(t("webapp.profile.study_group"), person.study_group),
+    bandsRow(person),
+    person.telegram_username ? null : el("div", { className: "summary", text: "У человека нет @тега, написать напрямую нельзя. Можно через лидера коллектива." }),
+    sheetActions(...actions),
+  ]);
+}
+
+function linkRow(label, name, tid) {
+  if (!name) return null;
+  return el("div", { className: "row" }, [el("span", { text: label }), tid ? personLink({ telegram_id: tid, name }) : el("span", { text: name })]);
+}
+
+function mineText(program) {
+  const mine = program.map((a, index) => ({ a, index })).filter(({ a }) => a.mine);
+  if (!mine.length) return `${program.length} номеров`;
+  if (mine.length > 1) return `Ваши номера: ${mine.map(({ a, index }) => `${index + 1}-й «${a.title}»`).join(", ")}`;
+  const { a, index } = mine[0];
+  return `Вы ${index + 1}-й номер — «${a.title}»${index ? `, после «${program[index - 1].title}»` : ", открываете"}`;
+}
+
+// On the day of a dress rehearsal everyone in the concert sees the running order at the top.
+function dressBanner(data) {
+  if (!data || !data.items.length) return null;
+  const concert = data.items[0];
+  const place = concert.program.findIndex((a) => a.mine);
+  const open = () => openSheet([
+    el("h2", { text: `Порядок · ${concert.title}` }),
+    el("div", { className: "summary", text: `Генеральная сегодня, ${concert.time}, ${concert.location}. Порядок может поменяться — придёт сообщение.` }),
+    ...programList(concert),
+    sheetActions(closeButton()),
+  ]);
+  const node = el("button", { type: "button", className: "dress-banner" }, [
+    el("span", { className: "dress-kicker", text: `Сегодня генеральная · ${concert.time} · ${concert.location}` }),
+    el("strong", { text: concert.title }),
+    el("span", { text: mineText(concert.program) }),
+    el("span", { className: "dress-open", text: "Порядок номеров ›" }),
+  ]);
+  node.addEventListener("click", open);
+  return node;
+}
+
+
+/* ---------- round 7: waiting for approval, a short tour, bot messages in Telegram ---------- */
+
+function isPending() {
+  return Boolean(state.me && state.me.registered && state.me.status === "pending");
+}
+
+function pendingCard() {
+  if (!isPending()) return null;
+  return el("section", { className: "card pending-card" }, [
+    el("div", { className: "pending-head" }, [el("span", { className: "pending-dot", "aria-hidden": "true" }), el("strong", { text: "Заявка на рассмотрении" })]),
+    el("p", { text: "Админ клуба проверит имя и учебную группу — обычно в течение дня. Пока можно смотреть расписание. Бронировать и подавать номера — после одобрения, придёт сообщение в Telegram." }),
+    state.me.pending_band ? el("p", { className: "pending-band", text: state.me.pending_band.kind === "join"
+      ? `После одобрения вступите в «${state.me.pending_band.name}».` : `После одобрения создадим коллектив «${state.me.pending_band.name}».` }) : null,
+    el("div", { className: "pending-meta" }, [
+      el("span", { text: `Подана сегодня в ${(state.me.applied_at || "2026-12-08T14:35").slice(11, 16)} · ${state.me.first_name} ${state.me.last_name}, ${state.me.study_group}` }),
+      button("Исправить", () => openProfileForm(state.me), "link-btn"),
+    ]),
+  ]);
+}
+
+// Tabs that need an approved member explain why they are closed.
+function lockedNotice() {
+  if (isPending()) return el("div", {}, [pendingCard(), notice("Этот раздел откроется, когда заявку одобрят.")]);
+  if (state.me && state.me.registered && state.me.status === "rejected") return notice("Заявку отклонили. Исправьте имя и группу в профиле — заявка уйдёт снова.", true);
+  return notice(t("webapp.select.hint_readonly"));
+}
+
+/* Tour: five stops, shown once after approval and again from the profile. */
+/* Tour: walks through the real screens; each step = screen, what to frame, title, text. Missing targets are skipped. */
+const TOUR = [
+  ["#/schedule", "td.free", "Запись на репетицию", "Нажмите на свободную ячейку — внизу появится «Записаться». Нажмите ячейку ниже в том же дне — время растянется."],
+  ["#/schedule", ".event:not(.staff):not(.mine)", "Чужая бронь", "Нажмите на неё — увидите, кто занял. Нужно это время — напишите в Telegram тому, кто записал, — кнопка прямо в карточке."],
+  ["#/schedule", "td.off", "Серая полоска", "Прошедшее время или часы, когда зал закрыт. Забронировать нельзя."],
+  ["#/schedule", ".my-strip", "Мои репетиции", "Ваши ближайшие брони. Нажмите — откроется карточка: перенести или отменить."],
+  ["#/concerts", ".concert-nav", "Концерты", "«Ближайшие» — подать номер с видео. «Мои номера» — результат отбора и место в порядке. «История» — выступления для соцGPA."],
+  ["#/bands", ".toolbar", "Коллективы", "Создайте свой или вступите по коду из приглашения. Бронь коллектива видят все его участники, записать может любой."],
+  ["#/me", ".reminder-chips, .notify", "Напоминания", "Включите «Сообщения от бота» — и он напомнит о репетиции накануне вечером или за пару часов, как удобнее."],
+  ["#/schedule", ".topbar .help-q", "Помощь", "На любом экране кнопка «?» откроет подсказку именно про этот экран — по шагам и со скриншотами. Тур можно повторить там же."],
+];
+
+let tourTimer = null;
+
+function stopTour() {
+  clearInterval(tourTimer);
+  tourTimer = null;
+  document.querySelectorAll(".tour").forEach((node) => node.remove());
+  state.tourStep = null;
+}
+
+// "a, b": try a first, then b — the first one that is on screen wins.
+function firstVisible(selector) {
+  for (const part of selector.split(", ")) {
+    const node = [...document.querySelectorAll(part)].find((item) => item.offsetParent !== null);
+    if (node) return node;
+  }
+  return null;
+}
+
+async function startTour(step = 0) {
+  stopTour();
+  while (step < TOUR.length) {
+    const [route, selector] = TOUR[step];
+    const moved = (location.hash || "#/schedule") !== route;
+    if (moved) await go(route);
+    if (await waitFor(selector, moved ? 1500 : 200) && firstVisible(selector)) break;
+    step += 1; // nothing to show on this screen (e.g. no own bookings yet)
+  }
+  if (step >= TOUR.length) return;
+  stopTour();
+  state.tourStep = step;
+  const [, selector, title, text] = TOUR[step];
+  const phone = document.body;
+  const target = firstVisible(selector);
+  const fixed = Boolean(target.closest(".nav, .topbar"));
+  if (!fixed) target.scrollIntoView({ block: "center" });
+  const last = step === TOUR.length - 1;
+  const hole = el("div", { className: "tour-hole" });
+  const next = button(last ? "Понятно" : "Дальше", () => (last ? stopTour() : startTour(step + 1)), "btn");
+  const skip = last ? null : button("Пропустить", stopTour, "link-btn");
+  const tip = el("div", { className: "tour-tip", role: "dialog", "aria-label": title }, [
+    el("div", { className: "tour-steps" }, TOUR.map((_, index) => el("span", { className: index === step ? "on" : "" }))),
+    el("strong", { text: title }),
+    el("p", { text }),
+    el("div", { className: "tour-actions" }, [skip, next].filter(Boolean)),
+  ]);
+  phone.append(el("div", { className: "tour" }, [hole, tip]));
+  // Re-measure while the step is open: bot messages and lists load after the screen and push content down.
+  const place = () => {
+    const box = phone.getBoundingClientRect();
+    const raw = target.getBoundingClientRect();
+    const top = raw.top - box.top;
+    const r = { left: raw.left - box.left, top: fixed ? top : Math.max(top, 60), width: raw.width, height: Math.min(raw.height, box.height * 0.45) };
+    Object.assign(hole.style, { left: `${r.left - 4}px`, top: `${r.top - 4}px`, width: `${r.width + 8}px`, height: `${r.height + 8}px` });
+    const below = r.top + r.height + 14;
+    const tipHeight = tip.offsetHeight;
+    tip.style.top = `${below + tipHeight < box.height - 10 ? below : Math.max(10, r.top - tipHeight - 14)}px`;
+  };
+  place();
+  tourTimer = setInterval(() => (target.isConnected ? place() : startTour(step)), 250);
+  next.focus();
+}
+
+/* "?" in the header of every screen: opens help on the topic of the screen you are on. */
+const HELP_BY_ROUTE = { schedule: "book", mine: "mine", concerts: "concerts", bands: "bands", me: "notify" };
+
+function helpTopicFor(hash) {
+  if (hash.startsWith("#/concerts/history")) return "history";
+  return HELP_BY_ROUTE[hash.replace(/^#\/?/, "").split("/")[0] || "schedule"] || "book";
+}
+
+function openHelpHere() {
+  state.helpFrom = location.hash || "#/schedule";
+  state.helpTopic = helpTopicFor(state.helpFrom);
+  go("#/me/help");
+}
+
+function syncHelpButton() {
+  const bar = document.querySelector(".topbar");
+  if (!bar) return;
+  let ask = bar.querySelector(".help-q");
+  if (!ask) {
+    ask = el("button", { className: "help-q", type: "button", "aria-label": "Помощь по этому экрану", text: "?" });
+    ask.addEventListener("click", openHelpHere);
+    bar.append(ask);
+  }
+  ask.hidden = location.hash.startsWith("#/me/help") || !(state.me && state.me.registered);
+}
+
+function tourCard() {
+  return el("section", { className: "card" }, [
+    el("h2", { text: "Как пользоваться" }),
+    el("p", { className: "meta", text: "Короткий тур: где расписание, концерты, коллективы и настройки." }),
+    sheetActions(button("Пройти тур", () => startTour(0), "btn secondary tour-start")),
+  ]);
+}
+
+/* Bot messages as they would look in Telegram. Texts are a proposal: the bot's real texts live in its own code. */
+
+
+
+/* ---------- round 8: help with screenshots ---------- */
+
+const HELP = [
+  ["book", "Как забронировать зал", [
+    "Откройте «Расписание» и нажмите на свободную ячейку.",
+    "Нужно дольше — нажмите на ячейку ниже в том же дне, выделение растянется.",
+    "Внизу появится панель — «Записаться», выберите коллектив или «лично».",
+  ]],
+  ["limit", "Сколько можно бронировать", [
+    "У коллектива недельный лимит часов. Остаток видно в форме записи и в карточке коллектива.",
+    "Если лимит закончился, форма подскажет, с какого дня он обновится.",
+  ]],
+  ["mine", "Изменить или отменить свою бронь", [
+    "Свои брони — зелёные, они же над сеткой в «Мои репетиции». Жёлтые — события клуба: генеральные, уборка, закрытый зал.",
+    "Нажмите на бронь → «Изменить» (время, коллектив, песня) или «Отменить».",
+  ]],
+  ["contact", "Хочу чужое время", [
+    "Нажмите на чужую бронь → «Написать в Telegram» — договоритесь напрямую.",
+    "Пишете тому, кто записал, — он отвечает за эту репетицию.",
+    "Договорились — он сам перенесёт свою бронь.",
+  ]],
+  ["bands", "Коллектив", [
+    "«Коллективы» → создайте свой или вступите по ссылке от лидера.",
+    "Бронь от коллектива видят все участники, записать может любой из вас.",
+    "Позвать людей — «Пригласить», ссылку можно переслать в чат.",
+  ]],
+  ["concerts", "Концерты и номера", [
+    "«Концерты» → концерт → «Подать номер»: состав и ссылка на видео.",
+    "Дальше отбор: статус номера и комментарий видно в карточке и приходят сообщением.",
+    "Прошёл — после публикации порядка увидите свой номер по счёту, в день генеральной — плашку сверху.",
+  ]],
+  ["history", "История для соцGPA", [
+    "«Концерты» → «История»: концерты клуба появляются сами.",
+    "Другие мероприятия добавьте вручную, можно с фото. «Скопировать списком» — для заявки на соцGPA.",
+  ]],
+  ["notify", "Уведомления", [
+    "«Профиль» → «Уведомления в Telegram»: когда напоминать о репетиции.",
+    "Если зал займут и вашу репетицию сократят или отменят — сообщение придёт всегда.",
+  ]],
+];
+
+function renderHelp(screen) {
+  document.getElementById("meta").textContent = "";
+  const sections = HELP.map(([key, title, steps], index) => {
+    const shot = typeof HELP_SHOTS !== "undefined" && HELP_SHOTS[key];
+    const node = el("details", { className: "card help-item" }, [
+      el("summary", { text: title }),
+      el("ol", {}, steps.map((text) => el("li", { text }))),
+      shot ? el("img", { className: "help-shot", src: shot, alt: `Экран: ${title}`, loading: "lazy" }) : null,
+    ]);
+    if (key === (state.helpTopic || "book")) node.open = true;
+    return node;
+  });
+  screen.replaceChildren(
+    el("a", { className: "back-link", href: state.helpFrom || "#/me", text: state.helpFrom ? "‹ Назад" : "‹ Профиль" }),
+    el("h2", { className: "screen-heading" }, ["Помощь"]),
+    el("div", { className: "help-top" }, [button("Пройти тур по экранам", () => startTour(0), "btn secondary tour-start")]),
+    ...sections,
+    el("section", { className: "card help-ask" }, [
+      el("strong", { text: "Не нашёл ответа?" }),
+      el("p", { className: "meta", text: "Напишите админу клуба — ответит в Telegram." }),
+      sheetActions(button("Написать админу", () => openTelegramUser("daniyar_o"))),
+    ]),
+  );
+}
+
+// Opened from "?" — bring that screen's topic into view.
+function scrollHelpTopic() {
+  if (!state.helpTopic) return;
+  const open = document.querySelector(".help-item[open]");
+  if (open) open.scrollIntoView({ block: "start" });
+}
+
+function helpCard() {
+  const help = el("a", { className: "btn help-link", href: "#/me/help", text: L("Помощь", "Help", "Анықтама") });
+  return el("section", { className: "card" }, [
+    el("h2", { text: L("Как пользоваться", "How to use the app", "Қалай пайдалану") }),
+    el("div", { className: "actions" }, [help, button(L("Пройти тур", "Take the tour", "Турдан өту"), () => startTour(0), "btn secondary tour-start")]),
+  ]);
+}
+
+// Under someone else's booking: agree directly in Telegram, the owner moves the booking.
+function contactNote(item) {
+  if (item.is_mine || item.can_manage || item.purpose === "staff") return null;
+  if (item.responsible_username) return el("div", { className: "summary contact-note", text: "Нужно это время? Напишите тому, кто записал, — договоритесь, и он сам перенесёт бронь." });
+  if (item.contact_alt) {
+    return el("div", { className: "summary contact-note" }, [
+      "У того, кто записал, нет @тега. Напишите другому участнику коллектива — ",
+      personLink(item.contact_alt), ".",
+    ]);
+  }
+  return el("div", { className: "summary contact-note", text: "У того, кто записал, нет @тега, и в коллективе ни у кого его нет. Спросите в общем чате клуба." });
+}
+
+
+/* ---------- round 11: hours per person per week (admin → История → Часы) ---------- */
+
+const fmtHours = (m) => fmtMin(m);
+
+function historyModeSwitch() {
+  return el("div", { className: "segments history-mode" }, [["journal", "Действия"], ["hours", "Часы"]].map(([mode, label]) => {
+    const active = (state.historyMode || "journal") === mode;
+    const node = el("button", { type: "button", className: `segment${active ? " active" : ""}`, text: label });
+    node.addEventListener("click", () => { state.historyMode = mode; render(); });
+    return node;
+  }));
+}
+
+async function hoursView() {
+  const offset = state.hoursWeek || 0;
+  const data = await api(`/admin/hours?week=${offset}`);
+  const step = (delta, text, disabled) => {
+    const node = button(text, () => { state.hoursWeek = offset + delta; render(); }, "chip week-step");
+    node.disabled = disabled;
+    return node;
+  };
+  const label = offset === 0 ? "Эта неделя" : offset === -1 ? "Прошлая неделя" : `${-offset} недели назад`;
+  const head = el("div", { className: "hours-week" }, [
+    step(-1, "‹", offset <= -3),
+    el("div", {}, [el("strong", { text: label }), el("div", { className: "meta", text: `${data.from}–${data.to}${offset === 0 ? " · вместе с будущими бронями" : ""}` })]),
+    step(1, "›", offset >= 0),
+  ]);
+  const average = data.rows.length ? data.total_minutes / data.rows.length : 0;
+  const summary = el("div", { className: "hours-summary" }, data.rows.length
+    ? [`Всего ${fmtHours(data.total_minutes)} · ${plural(data.rows.length, "человек", "человека", "человек")} · в среднем ${fmtHours(Math.round(average / 30) * 30 || 30)}`]
+    : ["За эту неделю броней нет."]);
+  const rows = data.rows.map((row) => {
+    const parts = [plural(row.bookings.length, "бронь", "брони", "броней")];
+    if (row.personal_minutes) parts.push(`личные ${fmtHours(row.personal_minutes)}`);
+    for (const band of row.bands) parts.push(`${band.name} ${fmtHours(band.minutes)}`);
+    const many = average && row.minutes >= 2 * average && data.rows.length > 2;
+    const node = el("button", { type: "button", className: "hours-row" }, [
+      el("div", { className: "hours-main" }, [
+        el("span", { className: "member-name", text: row.name }),
+        el("strong", { className: `hours-total${many ? " many" : ""}`, text: fmtHours(row.minutes) }),
+      ]),
+      el("div", { className: "meta", text: parts.join(" · ") }),
+      many ? el("div", { className: "hours-flag", text: `В ${Math.round(row.minutes / average)} раза больше среднего` }) : null,
+      ...row.full_bands.map((name) => el("div", { className: "hours-flag", text: `У «${name}» лимит недели исчерпан, а личных броней — ${fmtHours(row.personal_minutes)}` })),
+    ]);
+    node.addEventListener("click", () => openHoursPerson(row, label));
+    return node;
+  });
+  return [head, summary, rows.length ? el("section", { className: "card hours-list" }, rows) : null].filter(Boolean);
+}
+
+function openHoursPerson(row, weekLabel) {
+  const weeks = ["эта", "прошлая", "2 нед. назад", "3 нед. назад"];
+  openSheet([
+    el("h2", { text: row.name }),
+    el("div", { className: "summary", text: `${weekLabel}: ${fmtHours(row.minutes)}` }),
+    ...row.bookings.map((b) => el("div", { className: `row hours-booking${b.past ? "" : " future"}` }, [
+      el("span", { text: `${shortDate(b.date)} ${b.from}–${b.to}` }),
+      el("span", { text: `${b.owner}${b.song ? ` · «${b.song}»` : ""}` }),
+    ])),
+    el("h3", { className: "hours-sub", text: "По неделям" }),
+    el("div", { className: "hours-weeks" }, row.weeks.map((m, i) => el("div", {}, [el("strong", { text: m ? fmtHours(m) : "—" }), el("span", { text: weeks[i] })]))),
+    sheetActions(
+      button("Профиль", () => openPersonById(row.telegram_id), "btn"),
+      row.telegram_username ? button("Написать", () => openTelegramUser(row.telegram_username), "btn secondary") : null,
+      closeButton(),
+    ),
+  ]);
+}
+
+
+async function waitFor(selector, timeout = 2500) {
+  const started = Date.now();
+  while (Date.now() - started < timeout) {
+    const found = document.querySelector(selector);
+    if (found) return found;
+    await new Promise((resolve) => setTimeout(resolve, 60));
+  }
+  return null;
+}
+
+async function go(hash) {
+  closeSheet();
+  state.takeover = false;
+  state.selection = null;
+  renderSelectionBar();
+  if (location.hash !== hash) {
+    await new Promise((resolve) => { window.addEventListener("hashchange", resolve, { once: true }); location.hash = hash; });
+  }
+  await render();
 }
 
 /* ---------- router ---------- */
@@ -2419,11 +4143,10 @@ async function render() {
   const screen = document.getElementById("screen");
   renderChrome(route);
   clearTimeout(state.refreshTimer);
-  if (route !== "schedule") {
-    state.selection = null;
-    state.takeover = false;
-    renderSelectionBar();
-  }
+  closeRolePop();
+  if (state.tourStep != null && (location.hash || "#/schedule") !== TOUR[state.tourStep][0]) stopTour();
+  syncHelpButton();
+  renderSelectionBar();
   if (state.shownRoute !== route) {
     document.getElementById("meta").textContent = "";
     screen.replaceChildren(notice(t("webapp.loading")));
@@ -2431,8 +4154,10 @@ async function render() {
     window.scrollTo(0, 0);
   }
   try {
-    if (state.sessionExpired && route !== "schedule") screen.replaceChildren(notice(t("webapp.error.session"), true));
-    else if (route === "me") renderProfile(screen);
+    if (state.me && !state.me.registered) renderOnboarding(screen);
+    else if (state.onboard && state.onboard.step === 3) renderWelcome(screen);
+    else if (state.sessionExpired && route !== "schedule") screen.replaceChildren(notice(t("webapp.error.session"), true));
+    else if (route === "me") (location.hash === "#/me/help" ? (renderHelp(screen), scrollHelpTopic()) : renderProfile(screen));
     else if (route === "mine") await renderMine(screen, token);
     else if (route === "bands") await renderBands(screen, token);
     else if (route === "admin") await renderAdmin(screen, token);
@@ -2444,7 +4169,7 @@ async function render() {
       screen.replaceChildren(notice(loadFailureText(error), true));
     }
   }
-  if (route === "schedule" && token === state.renderToken) {
+  if (route === "schedule" && token === state.renderToken && !state.onboard) {
     // While the app is in the background the timer idles; the visibilitychange handler refreshes on return.
     state.refreshTimer = setTimeout(() => { if (!document.hidden && !state.closeSheet) render(); }, REFRESH_MS);
   }
@@ -2452,7 +4177,7 @@ async function render() {
 
 async function main() {
   state.me = await loadMe();
-  await loadStrings(state.me ? state.me.language : telegramLanguage());
+  await loadStrings(appLanguage());
   if (tg && tg.BackButton) {
     tg.BackButton.onClick(() => {
       if (state.closeSheet) closeSheet();
