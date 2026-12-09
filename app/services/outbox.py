@@ -14,7 +14,7 @@ from sqlalchemy import delete, inspect, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
-from app.db.models import OutboxEvent
+from app.db.models import OutboxEvent, WebAppNotice
 from app.core.timezone import utcnow
 
 logger = logging.getLogger(__name__)
@@ -46,8 +46,12 @@ def _queue(session: AsyncSession, payload: dict) -> None:
     _pending(session).append(event)
 
 
-def queue_notification(session: AsyncSession, telegram_id: int, text: str) -> None:
-    _queue(session, {"type": "notify", "telegram_id": telegram_id, "text": text})
+def queue_notification(session: AsyncSession, telegram_id: int, text: str, *, screen: str | None = None, language: str = "ru") -> None:
+    payload = {"type": "notify", "telegram_id": telegram_id, "text": text}
+    if screen:
+        session.add(WebAppNotice(telegram_id=telegram_id, text=text[:2000], screen=screen))
+        payload.update(screen=screen, language=language)
+    _queue(session, payload)
 
 
 def queue_repeat_offer(session: AsyncSession, telegram_id: int, booking_id: int, text: str, button: str) -> None:

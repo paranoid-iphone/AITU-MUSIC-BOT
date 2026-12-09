@@ -84,6 +84,7 @@ def _booking_load_options():
     return (
         selectinload(Booking.band).selectinload(Band.responsible),
         selectinload(Booking.band).selectinload(Band.group),
+        selectinload(Booking.band).selectinload(Band.members).selectinload(BandMember.user),
         selectinload(Booking.created_by),
     )
 
@@ -229,10 +230,10 @@ async def list_available_slots(
     if duration_minutes <= 0 or duration_minutes % 30 != 0:
         return []
     now = now_local()
-    if band_id is not None:
+    if band_id is not None and not privileged:
         weekly_limit = await get_weekly_booking_limit_minutes(session)
         used_minutes = await get_band_booked_minutes_in_window(session, band_id, now)
-        if used_minutes + duration_minutes > weekly_limit:
+        if 0 < weekly_limit < used_minutes + duration_minutes:
             return []
         daily_limit = await get_daily_booking_limit_minutes(session)
         if daily_limit > 0:
@@ -316,6 +317,14 @@ async def get_band_booked_minutes_on_date(
     return sum(_duration_minutes(booking.start_time, booking.end_time) for booking in result.scalars())
 
 
+async def _next_limit_release(session: AsyncSession, band_id: int, now: datetime) -> datetime | None:
+    rows = (await session.execute(select(Booking.booking_date, Booking.start_time).where(
+        Booking.band_id == band_id, Booking.status == BookingStatus.CONFIRMED.value,
+        Booking.booking_date.between(now.date(), (now + timedelta(days=7)).date()),
+    ).order_by(Booking.booking_date, Booking.start_time))).all()
+    return next((start for day, clock in rows if now < (start := datetime.combine(day, clock)) <= now + timedelta(days=7)), None)
+
+
 async def get_booking_limit_status(session: AsyncSession, telegram_id: int, band_id: int, target_date: date | None = None) -> dict:
     user = await get_user_by_telegram_id(session, telegram_id)
     if user is None:
@@ -331,13 +340,17 @@ async def get_booking_limit_status(session: AsyncSession, telegram_id: int, band
     daily_limit = await get_daily_booking_limit_minutes(session)
     daily_used = await get_band_booked_minutes_on_date(session, band_id, target_date) if target_date is not None else 0
     daily_remaining = max(0, daily_limit - daily_used) if daily_limit > 0 else 0
+    maximum = await get_max_future_bookings_per_band(session)
     return {
+        "future_full": bool(maximum and await count_band_future_bookings(session, band_id, now) >= maximum),
         "weekly_limit_minutes": limit,
         "used_minutes": used,
         "remaining_minutes": remaining,
         "daily_limit_minutes": daily_limit,
         "daily_used_minutes": daily_used,
         "daily_remaining_minutes": daily_remaining,
+        "can_override": await has_permission(session, user, "bookings.priority"),
+        "next_release": await _next_limit_release(session, band_id, now),
     }
 
 
@@ -350,6 +363,7 @@ async def create_booking(
     end_time: time,
     purpose: str,
     song_title: str | None,
+    override_limits: bool = False,
 ) -> Booking:
     from app.services.audit import log_action
 
@@ -372,18 +386,20 @@ async def create_booking(
     if duration <= 0 or duration % 30 != 0:
         raise ConflictError("Booking duration must be a positive 30-minute step")
     await _lock_bookings(session)
-    if band_id is not None:
+    if override_limits and not await has_permission(session, user, "bookings.priority"):
+        raise ForbiddenError("Booking limit override is not permitted")
+    if band_id is not None and not override_limits:
         max_future = await get_max_future_bookings_per_band(session)
         if max_future > 0 and await count_band_future_bookings(session, band_id, now_local()) >= max_future:
             raise ConflictError(f"Too many future bookings: at most {max_future} per band")
-    slots = await list_available_slots(session, booking_date, duration, band_id)
+    slots = await list_available_slots(session, booking_date, duration, None if override_limits else band_id)
     if not any(slot["start_time"] == start_time and slot["end_time"] == end_time for slot in slots):
         raise ConflictError("Slot is not available")
-    if band_id is not None:
+    if band_id is not None and not override_limits:
         now = now_local()
         weekly_limit = await get_weekly_booking_limit_minutes(session)
         used_minutes = await get_band_booked_minutes_in_window(session, band_id, now)
-        if used_minutes + duration > weekly_limit:
+        if 0 < weekly_limit < used_minutes + duration:
             raise ConflictError(f"Weekly booking limit exceeded: {weekly_limit / 60:g}h per band")
     booking = Booking(
         band_id=band_id,
@@ -399,7 +415,7 @@ async def create_booking(
     await log_action(
         session,
         user.id,
-        "booking.create",
+        "booking.create.override" if override_limits else "booking.create",
         "booking",
         booking.id,
         f"Создал бронь: {'личная' if band_id is None else f'коллектив #{band_id}'}, {booking_date.isoformat()} {start_time.strftime('%H:%M')}-{end_time.strftime('%H:%M')}, {song_title or 'песня не указана'}",
@@ -637,6 +653,8 @@ async def update_booking(
     song_title: str | None = None,
     authorized: bool = False,
     commit: bool = True,
+    new_band_id: int | None = None,
+    change_band: bool = False,
 ) -> Booking:
     """Edit a booking. `authorized` skips the rights check for callers that did their own (an accepted move
     request); `commit=False` leaves the transaction open so the caller can commit it together with its own rows."""
@@ -661,31 +679,52 @@ async def update_booking(
         raise ConflictError("Cancelled booking cannot be changed")
     _ensure_booking_not_past(booking)
     before = snapshot(booking)
+    target_band = booking.band_id
+    if change_band and new_band_id != booking.band_id:
+        if booking.purpose == "staff":
+            raise ConflictError("Club bookings cannot be reassigned")
+        target_band = new_band_id
+        if target_band is None:
+            if not await personal_bookings_are_enabled(session):
+                raise ForbiddenError("Personal bookings are disabled")
+            purpose = "personal"
+        else:
+            if not await session.scalar(select(BandMember.id).where(BandMember.band_id == target_band, BandMember.user_id == user.id)):
+                raise ForbiddenError("You are not a member of this band")
+            maximum = await get_max_future_bookings_per_band(session)
+            if maximum and await count_band_future_bookings(session, target_band, now_local()) >= maximum:
+                raise ConflictError(f"Too many future bookings: at most {maximum} per band")
+            purpose = purpose or ("self" if booking.purpose == "personal" else booking.purpose)
     if purpose is not None:
-        if booking.band_id is not None and purpose in {"staff", "personal"}:
+        if target_band is not None and purpose in {"staff", "personal"}:
             raise ConflictError("Band booking must use concert or self purpose")
-        if booking.band_id is None and purpose in {"concert", "self"}:
+        if target_band is None and purpose in {"concert", "self"}:
             raise ConflictError("Booking without a band must use personal or staff purpose")
     new_date = booking_date or booking.booking_date
     new_start = start_time or booking.start_time
     new_end = end_time or booking.end_time
-    if booking_date is not None or start_time is not None or end_time is not None:
+    if booking_date is not None or start_time is not None or end_time is not None or target_band != booking.band_id:
         privileged = await has_permission(session, user, "bookings.priority")
         await _ensure_booking_time_available(session, new_date, new_start, new_end, booking.id, privileged=privileged)
-        if booking.band_id is not None and not privileged:
+        if target_band is not None and (not privileged or target_band != booking.band_id):
             new_duration = _duration_minutes(new_start, new_end)
             weekly_limit = await get_weekly_booking_limit_minutes(session)
-            used = await get_band_booked_minutes_in_window(session, booking.band_id, now_local(), booking.id)
-            if used + new_duration > weekly_limit:
+            used = await get_band_booked_minutes_in_window(session, target_band, now_local(), booking.id)
+            if 0 < weekly_limit < used + new_duration:
                 raise ConflictError(f"Weekly booking limit exceeded: {weekly_limit / 60:g}h per band")
             daily_limit = await get_daily_booking_limit_minutes(session)
             if daily_limit > 0:
-                used_day = await get_band_booked_minutes_on_date(session, booking.band_id, new_date, booking.id)
+                used_day = await get_band_booked_minutes_on_date(session, target_band, new_date, booking.id)
                 if used_day + new_duration > daily_limit:
                     raise ConflictError(f"Daily booking limit exceeded: {daily_limit / 60:g}h per band")
         booking.booking_date = new_date
         booking.start_time = new_start
         booking.end_time = new_end
+    if target_band != booking.band_id:
+        booking.band = await session.get(Band, target_band) if target_band is not None else None
+        booking.band_id = target_band
+        booking.reminder_deliveries = None
+        booking.reminded_evening_at = booking.reminded_soon_at = None
     if purpose is not None:
         booking.purpose = purpose
     if song_title is not None:
@@ -702,6 +741,7 @@ async def update_booking(
     old_slot = (date.fromisoformat(before["date"]), time.fromisoformat(before["start"]), time.fromisoformat(before["end"]))
     if old_slot != (booking.booking_date, booking.start_time, booking.end_time):
         await _offer_freed(session, [old_slot])
+        booking.reminder_deliveries = None
         booking.reminded_evening_at = booking.reminded_soon_at = None  # remind about the new time (services/reminders.py)
     if commit:
         await commit_and_publish(session)
@@ -709,6 +749,23 @@ async def update_booking(
     else:
         await session.flush()
     return booking
+
+
+def _webapp_contacts(booking: Booking) -> dict:
+    actor = booking.created_by
+    if booking.purpose == "staff":
+        return {}
+    fallback = []
+    if booking.band is not None:
+        fallback = [m.user for m in sorted(booking.band.members, key=lambda m: (not m.is_owner, m.id))]
+    contact = next((user for user in [actor, *fallback] if user.status == "approved" and user.telegram_username), None)
+    return {
+        "created_by_telegram_id": actor.telegram_id,
+        "responsible_telegram_id": actor.telegram_id,
+        "responsible_name": person_name(actor),
+        "responsible_username": actor.telegram_username,
+        "contact_username": contact.telegram_username if contact else None,
+    }
 
 
 async def list_my_booking_rows(session: AsyncSession, telegram_id: int) -> list[dict]:
@@ -750,6 +807,7 @@ async def list_my_booking_rows(session: AsyncSession, telegram_id: int) -> list[
                 "status": booking.status,
                 "can_manage": await _can_manage_booking(session, user, booking),
                 **_band_info(booking),
+                **_webapp_contacts(booking),
             }
         )
     return rows
@@ -790,6 +848,7 @@ async def list_schedule(session: AsyncSession, viewer=None) -> list[dict]:
                 "status": booking.status,
                 **({"can_manage": await _can_manage_booking(session, viewer, booking)} if viewer is not None else {}),
                 **_band_info(booking),
+                **(_webapp_contacts(booking) if viewer is not None else {}),
             }
         )
     return rows

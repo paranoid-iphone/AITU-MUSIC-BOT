@@ -37,7 +37,7 @@ class WebAppWindowUpdate(BaseModel):
 
 
 class WebAppLimitsUpdate(BaseModel):
-    weekly_hours: float | None = Field(default=None, gt=0, le=24)
+    weekly_hours: float | None = Field(default=None, ge=0, le=24)
     daily_hours: float | None = Field(default=None, ge=0, le=24)
     max_future_bookings: int | None = Field(default=None, ge=0, le=100)
 

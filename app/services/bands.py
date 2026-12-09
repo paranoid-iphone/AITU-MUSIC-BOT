@@ -51,6 +51,9 @@ async def create_band(session: AsyncSession, creator_telegram_id: int, name: str
     session.add(band)
     await session.flush()
     session.add(BandMember(band_id=band.id, user_id=creator.id, instrument_role=creator_role, is_owner=True))
+    from app.services.audit import log_action
+
+    await log_action(session, creator.id, "band.create", "band", band.id, band.name)
     await session.commit()
     await session.refresh(band)
     return band
@@ -123,8 +126,11 @@ async def join_band(session: AsyncSession, telegram_id: int, invite_code: str, i
         raise NotFoundError("Invite code not found")
     existing = await session.execute(select(BandMember).where(BandMember.band_id == band.id, BandMember.user_id == user.id))
     member = existing.scalar_one_or_none()
+    from app.services.audit import log_action
+
     if member is None:
         session.add(BandMember(band_id=band.id, user_id=user.id, instrument_role=instrument_role))
+        await log_action(session, user.id, "band.join", "band", band.id, band.name)
     else:
         member.instrument_role = instrument_role
     await session.commit()

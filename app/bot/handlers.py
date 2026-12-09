@@ -9,7 +9,7 @@ from aiogram import F, Router
 from aiogram.exceptions import TelegramBadRequest, TelegramForbiddenError, TelegramNotFound, TelegramRetryAfter
 from aiogram.filters import Command, CommandStart
 from aiogram.fsm.context import FSMContext
-from aiogram.types import BufferedInputFile, CallbackQuery, InputMediaPhoto, Message, ReplyKeyboardRemove
+from aiogram.types import BufferedInputFile, CallbackQuery, InlineKeyboardMarkup, InputMediaPhoto, Message, ReplyKeyboardRemove
 from redis.asyncio import Redis
 
 from app.bot.api_client import BackendClient
@@ -38,6 +38,7 @@ from app.bot.keyboards import (
     group_keyboard,
     language_keyboard,
     main_menu_inline,
+    mini_app_button,
     mini_app_keyboard,
     profile_inline_keyboard,
     profile_event_history_keyboard,
@@ -1529,6 +1530,16 @@ async def shamshy(message: Message) -> None:
 async def help_command(message: Message) -> None:
     user = await api.upsert_user(message.from_user)
     is_approved = user["status"] == "approved"
+    base_url = await get_webapp_base_url()
+    if base_url:
+        language = user.get("language") or settings.default_language
+        await message.answer(
+            t(language, "miniapp.help"),
+            reply_markup=InlineKeyboardMarkup(inline_keyboard=[[mini_app_button(
+                t(language, "miniapp.open"), base_url, screen="me", mode="help",
+            )]]),
+        )
+        return
     await message.answer(user_help_text(is_approved))
 
 
@@ -1536,6 +1547,15 @@ async def help_command(message: Message) -> None:
 async def start(message: Message, state: FSMContext) -> None:
     invite_code = extract_join_code_from_start(message)
     user = await api.upsert_user(message.from_user)
+    if not user["profile_completed"] or user["status"] == "rejected":
+        base_url = await get_webapp_base_url()
+        if base_url and user["status"] not in {"banned", "deleted"}:
+            await state.clear()
+            language = user.get("language") or settings.default_language
+            await message.answer(t(language, "miniapp.register"), reply_markup=mini_app_keyboard(
+                t(language, "miniapp.open"), base_url, screen="schedule", join_code=invite_code,
+            ))
+            return
     if not user["profile_completed"]:
         if invite_code:
             await state.update_data(pending_invite_code=invite_code)

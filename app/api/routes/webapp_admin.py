@@ -8,12 +8,12 @@ from typing import Literal
 from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Depends, Query
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.webapp_auth import current_webapp_user, fresh_webapp_user
 from app.core.config import settings
-from app.db.models import Group, User, UserStatus
+from app.db.models import Group, RoleAssignment, User, UserStatus
 from app.db.session import get_session
 from app.schemas.webapp_admin import (
     WebAppDayUpdate,
@@ -35,6 +35,7 @@ from app.services.errors import ForbiddenError
 from app.services import schedule_history
 from app.services.permission_catalog import PERMISSIONS
 from app.services.permissions import has_permission_anywhere, permitted_group_ids
+from app.services.search import contains
 
 router = APIRouter(prefix="/webapp/api/admin", tags=["webapp-admin"])
 
@@ -79,7 +80,8 @@ async def person(session: AsyncSession, user: User) -> dict:
     held = await role_service.user_assignments(session, user)
     return {
         "roles": [
-            {"assignment_id": item.id, "role_id": item.role_id, "name": item.role.name, "group": _group_payload(item.group)}
+            {"assignment_id": item.id, "role_id": item.role_id, "name": item.role.name, "group": _group_payload(item.group),
+             "permissions": list(PERMISSIONS) if item.role.is_system else [p.permission for p in item.role.permissions]}
             for item in held
         ],
         "telegram_id": user.telegram_id,
@@ -90,6 +92,7 @@ async def person(session: AsyncSession, user: User) -> dict:
         "group": _group_payload(group),
         "status": user.status,
         "moderation_reason": user.moderation_reason,
+        "registration_band": (user.registration_band or {}).get("name"),
         "created_at": user.created_at.isoformat(timespec="seconds"),
     }
 
@@ -201,6 +204,28 @@ async def update_role(
 @router.delete("/roles/{role_id}")
 async def delete_role(role_id: int, admin: User = Depends(roles_writer), session: AsyncSession = Depends(get_session)) -> dict:
     return {"removed_assignments": await role_service.delete_role(session, admin.telegram_id, role_id)}
+
+
+@router.get("/roles/{role_id}/candidates")
+async def role_candidates(
+    role_id: int, group_id: int | None = None, q: str = Query(default="", max_length=100),
+    admin: User = Depends(roles_reader), session: AsyncSession = Depends(get_session),
+) -> dict:
+    scope = RoleAssignment.group_id.is_(None) if group_id is None else RoleAssignment.group_id == group_id
+    held = select(RoleAssignment.user_id).where(RoleAssignment.role_id == role_id, scope).scalar_subquery()
+    query = select(User, User.id.in_(held)).where(User.status == UserStatus.APPROVED.value)
+    needle = q.strip().lstrip("@")
+    if needle:
+        query = query.where(or_(
+            contains(User.first_name + " " + User.last_name, needle),
+            contains(User.last_name + " " + User.first_name, needle),
+            contains(User.first_name, needle), contains(User.last_name, needle),
+            contains(User.telegram_username, needle), contains(User.study_group, needle),
+        ))
+    rows = (await session.execute(query.order_by(User.last_name, User.first_name, User.id).limit(50))).all()
+    return {"people": [{"telegram_id": user.telegram_id, "first_name": user.first_name, "last_name": user.last_name,
+                        "study_group": user.study_group, "telegram_username": user.telegram_username, "assigned": assigned}
+                       for user, assigned in rows]}
 
 
 @router.get("/roles/{role_id}/assignments")

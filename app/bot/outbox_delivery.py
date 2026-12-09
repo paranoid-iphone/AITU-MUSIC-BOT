@@ -7,6 +7,7 @@ Delivery is therefore at least once.
 import asyncio
 import json
 import logging
+from html import escape
 
 from aiogram import Bot
 from aiogram.exceptions import TelegramNetworkError, TelegramRetryAfter
@@ -14,6 +15,9 @@ from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 from redis.asyncio import Redis
 
 from app.bot.menu_refresh import MenuRefresher
+from app.bot.i18n import t
+from app.bot.keyboards import mini_app_button
+from app.bot.webapp_url import get_webapp_base_url
 
 OUTBOX_KEY = "bot:outbox"
 PROCESSING_KEY = "bot:outbox:processing"
@@ -56,9 +60,22 @@ async def deliver(bot: Bot, event: dict, refresher: MenuRefresher) -> None:
         logger.warning("Unknown outbox event: %s", event.get("type"))
         return
     text, markup = message
+    send_options = {}
+    screen = event.get("screen")
+    if screen in {"schedule", "concerts", "bands", "me", "admin"}:
+        base_url = await get_webapp_base_url()
+        if base_url:
+            language = event.get("language", "ru")
+            route_options = {"tab": "requests"} if screen == "admin" else {}
+            markup = InlineKeyboardMarkup(inline_keyboard=[[
+                mini_app_button(t(language, "miniapp.open"), base_url, screen=screen, **route_options),
+            ]])
+        head, separator, tail = text.partition(". ")
+        text = f"<b>{escape(head + ('.' if separator else ''))}</b>" + (f"\n{escape(tail)}" if separator else "")
+        send_options["parse_mode"] = "HTML"
     for attempt in range(1, MAX_ATTEMPTS + 1):
         try:
-            await bot.send_message(event["telegram_id"], text, reply_markup=markup)
+            await bot.send_message(event["telegram_id"], text, reply_markup=markup, **send_options)
             return
         except TelegramRetryAfter as exc:
             logger.warning("Flood limit while notifying %s, retrying in %ss", event["telegram_id"], exc.retry_after)

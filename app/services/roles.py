@@ -115,7 +115,7 @@ async def user_assignments(session: AsyncSession, user: User) -> list[RoleAssign
     result = await session.execute(
         select(RoleAssignment)
         .where(RoleAssignment.user_id == user.id)
-        .options(selectinload(RoleAssignment.role), selectinload(RoleAssignment.group))
+        .options(selectinload(RoleAssignment.role).selectinload(Role.permissions), selectinload(RoleAssignment.group))
         .order_by(RoleAssignment.id)
     )
     return list(result.scalars())

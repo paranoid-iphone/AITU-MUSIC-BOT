@@ -11,6 +11,7 @@ class WebAppBookingCreate(BaseModel):
     """Mini App booking: who acts comes from the signed initData, never from the body."""
 
     band_id: int | None = None
+    override_limits: bool = False
     booking_date: date
     start_time: time
     end_time: time
@@ -21,6 +22,7 @@ class WebAppBookingCreate(BaseModel):
 class WebAppBookingUpdate(BaseModel):
     """Mini App edit: only the fields that are present change; the acting user comes from the signed initData."""
 
+    band_id: int | None = None
     booking_date: date | None = None
     start_time: time | None = None
     end_time: time | None = None

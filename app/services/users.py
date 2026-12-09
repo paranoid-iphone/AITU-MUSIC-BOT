@@ -4,9 +4,10 @@ from sqlalchemy import Select, delete, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
+from app.bot.i18n import t
 from app.core.config import settings
 from app.core.timezone import format_moment, now_local, utcnow
-from app.db.models import User, UserStatus
+from app.db.models import Band, BandMember, User, UserStatus
 from app.services import outbox
 from app.services.errors import ConflictError, ForbiddenError, NotFoundError
 from app.services.permissions import (
@@ -176,9 +177,9 @@ async def _require_moderation_rights(session: AsyncSession, admin: User, target:
     await require_permission(session, admin, "users.moderate", target.group_id)
 
 
-def _notify(session: AsyncSession, target: User, text: str) -> None:
+def _notify(session: AsyncSession, target: User, text: str, screen: str | None = None) -> None:
     if target.notifications_enabled:
-        outbox.queue_notification(session, target.telegram_id, text)
+        outbox.queue_notification(session, target.telegram_id, text, screen=screen, language=target.language)
 
 
 def require_approved(user: User) -> None:
@@ -240,11 +241,46 @@ async def search_users(
             for user in users
             if any(
                 needle in str(value).lower()
-                for value in (user.first_name, user.last_name, user.telegram_username, user.telegram_id)
+                for value in (user.first_name, user.last_name, user.study_group, user.telegram_username, user.telegram_id,
+                              " ".join(filter(None, (user.first_name, user.last_name))))
                 if value is not None
             )
         ]
     return users, counts
+
+
+async def _apply_registration_band(session: AsyncSession, target: User) -> None:
+    from app.services.audit import log_action
+
+    choice = target.registration_band
+    if choice is None:
+        return
+    target.registration_band = None
+    target.tour_pending = True
+    if choice["mode"] == "solo":
+        return
+    if choice["mode"] == "create":
+        band = Band(name=choice["name"], creator_id=target.id, group_id=target.group_id, responsible_user_id=target.id)
+        session.add(band)
+        await session.flush()
+    else:
+        band = await session.get(Band, choice["band_id"], with_for_update=True)
+        if band is None:
+            raise ConflictError("The requested band no longer exists")
+    members = list((await session.scalars(
+        select(User).join(BandMember, BandMember.user_id == User.id).where(BandMember.band_id == band.id)
+    )).all())
+    if target.id in {member.id for member in members}:
+        return
+    session.add(BandMember(
+        band_id=band.id, user_id=target.id, instrument_role=choice["instrument_role"],
+        is_owner=choice["mode"] == "create",
+    ))
+    await log_action(session, target.id, "band.registration", "band", band.id, band.name)
+    name = f"{target.first_name} {target.last_name}"
+    for member in members:
+        if member.status == UserStatus.APPROVED.value and member.band_notifications_enabled:
+            _notify(session, member, t(member.language, "band.registration.joined").format(name=name, band=band.name), "bands")
 
 
 async def approve_user(session: AsyncSession, admin_telegram_id: int, target_identifier: str) -> User:
@@ -254,6 +290,7 @@ async def approve_user(session: AsyncSession, admin_telegram_id: int, target_ide
     target = await get_user_by_identifier(session, target_identifier)
     if admin is None or target is None:
         raise NotFoundError("User not found")
+    await session.refresh(target, with_for_update=True)
     await _require_moderation_rights(session, admin, target)
     if target.status in (UserStatus.BANNED.value, UserStatus.DELETED.value) and not await holds_admin_role(session, admin):
         raise ForbiddenError("Only a main admin can restore a banned or deleted user")
@@ -272,7 +309,9 @@ async def approve_user(session: AsyncSession, admin_telegram_id: int, target_ide
         f"Одобрил регистрацию: @{target.telegram_username or target.telegram_id}",
     )
     if not already_approved:
-        _notify(session, target, "Ваша регистрация одобрена. Теперь доступны все функции AITU Music Club Bot.")
+        webapp_registration = target.registration_band is not None
+        await _apply_registration_band(session, target)
+        _notify(session, target, t(target.language, "registration.approved"), "schedule" if webapp_registration else None)
     await session.commit()
     await session.refresh(target)
     return target
@@ -285,6 +324,7 @@ async def reject_user(session: AsyncSession, admin_telegram_id: int, target_iden
     target = await get_user_by_identifier(session, target_identifier)
     if admin is None or target is None:
         raise NotFoundError("User not found")
+    await session.refresh(target, with_for_update=True)
     await _require_moderation_rights(session, admin, target)
     _guard_moderation_target(admin, target)
     await _guard_banned_or_deleted(session, admin, target)
@@ -303,9 +343,9 @@ async def reject_user(session: AsyncSession, admin_telegram_id: int, target_iden
     _notify(
         session,
         target,
-        "Ваша регистрация отклонена, но это не бан.\n"
-        f"Повторно подать заявку можно после: {retry_after}.\n"
-        "Когда срок пройдет, отправьте /start.",
+        t(target.language, "registration.rejected" if target.registration_band is not None else "registration.rejected_legacy")
+        .format(reason=reason or "—", retry_after=retry_after),
+        "me" if target.registration_band is not None else None,
     )
     await session.commit()
     await session.refresh(target)
@@ -398,6 +438,8 @@ async def soft_delete_user(session: AsyncSession, admin_telegram_id: int, target
     target.first_name = None
     target.last_name = None
     target.study_group = None
+    target.registration_band = None
+    target.tour_pending = False
     target.telegram_username = None
     target.telegram_full_name = None
     target.moderation_reason = reason

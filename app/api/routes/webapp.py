@@ -2,21 +2,25 @@
 from datetime import date, time, timedelta
 
 from fastapi import APIRouter, Depends, Query
-from sqlalchemy import select
+from sqlalchemy import func, select, update
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.api.routes.webapp_concerts import router as concert_router
+from app.api.routes.webapp_views import router as views_router
 from app.api.webapp_auth import (
     WebAppIdentity,
     current_webapp_user,
+    fresh_webapp_identity,
     fresh_webapp_user,
     optional_webapp_user,
     webapp_identity,
 )
-from app.bot.i18n import load_locale
+from app.bot.i18n import load_locale, t
 from app.core import bot_identity
 from app.core.config import settings
 from app.core.timezone import now_local
-from app.db.models import Band, Group, User
+from app.db.models import Band, Event, EventApplication, Group, User
 from app.db.session import get_session
 from app.schemas.bands import (
     WebAppBandCreate,
@@ -34,13 +38,17 @@ from app.schemas.bookings import (
 )
 from app.schemas.move_requests import MoveRequestRead, WebAppMoveRequestCreate
 from app.schemas.waitlist import WebAppWaitlistJoin
+from app.services import admin as admin_service, outbox
 from app.services import bands as band_service
 from app.services import bookings as booking_service
 from app.services import move_requests as move_request_service
 from app.services import waitlist as waitlist_service
-from app.services.errors import NotFoundError
+from app.schemas.webapp_member import NotificationUpdate, ProfileUpdate, Registration
+from app.services import users as user_service
+from app.services.audit import log_action
+from app.services.errors import ConflictError, ForbiddenError, NotFoundError
 from app.services import roles as role_service
-from app.services.permissions import can_manage_band, holds_admin_role, permission_summary
+from app.services.permissions import can_manage_band, holders_of, holds_admin_role, permission_summary
 from app.services.schedule_history import person_name
 
 router = APIRouter(prefix="/webapp/api", tags=["webapp"])
@@ -56,7 +64,7 @@ TELEGRAM_LANGUAGE_ALIASES = {"kk": "kz"}
 def _telegram_language(code: str | None) -> str:
     prefix = (code or "").lower()[:2]
     language = TELEGRAM_LANGUAGE_ALIASES.get(prefix, prefix)
-    return language if language in LANGUAGES else settings.default_language
+    return language if language in LANGUAGES else "en"
 
 
 @router.get("/schedule")
@@ -77,7 +85,7 @@ async def schedule(
         rows = [{**item, "responsible_name": None, "responsible_username": None} for item in rows]
     bookings = [
         {
-            **{key: value for key, value in item.items() if key != "created_by" or contacts_visible},
+            **{key: value for key, value in item.items() if contacts_visible or key not in {"created_by", "created_by_telegram_id", "responsible_telegram_id", "contact_username"}},
             "band_name": "Личная репетиция"
             if item["purpose"] == "personal" and item["band_name"].startswith("Личная репетиция")
             else item["band_name"],
@@ -152,6 +160,7 @@ async def create_booking(
         payload.end_time,
         payload.purpose,
         payload.song_title,
+        override_limits=payload.override_limits,
     )
 
 
@@ -178,6 +187,8 @@ async def update_booking(
         payload.end_time,
         payload.purpose,
         payload.song_title,
+        new_band_id=payload.band_id,
+        change_band="band_id" in payload.model_fields_set,
     )
 
 
@@ -314,6 +325,7 @@ async def _band_payload(session: AsyncSession, viewer: User, band: Band, invite_
         {
             "id": member.id,
             "name": person_name(member.user),
+            "telegram_id": member.user.telegram_id,
             "study_group": member.user.study_group,
             "telegram_username": member.user.telegram_username,
             "instrument_role": member.instrument_role,
@@ -354,6 +366,24 @@ async def _one_band(session: AsyncSession, user: User, band_id: int) -> dict:
         .execution_options(populate_existing=True)
     )
     return (await _bands_payload(session, user, [fresh.scalar_one()]))[0]
+
+
+@router.get("/bands/club")
+async def club_bands(user: User = Depends(current_webapp_user), session: AsyncSession = Depends(get_session)) -> dict:
+    return {"bands": await _bands_payload(session, user, await band_service.list_all_bands(session, user.telegram_id))}
+
+
+@router.get("/bands/{band_id}")
+async def band_detail(band_id: int, user: User = Depends(current_webapp_user), session: AsyncSession = Depends(get_session)) -> dict:
+    band = await _one_band(session, user, band_id)
+    rows = await booking_service.list_schedule(session, user)
+    band["bookings"] = [row for row in rows if row["band_id"] == band_id]
+    numbers = await session.execute(select(EventApplication.id, EventApplication.event_id, EventApplication.song_title)
+        .join(Event, Event.id == EventApplication.event_id)
+        .where(EventApplication.band_id == band_id, Event.event_date >= now_local().date())
+        .order_by(Event.event_date, EventApplication.id))
+    band["numbers"] = [dict(row._mapping) for row in numbers]
+    return band
 
 
 @router.post("/bands")
@@ -465,13 +495,26 @@ async def me(
     return {
         "registered": True,
         "status": user.status,
-        "language": user.language if user.language in LANGUAGES else settings.default_language,
+        "language": (
+            _telegram_language(identity.telegram_user.get("language_code"))
+            if user.status == "pending" and not user.profile_completed and user.registration_band is None
+            else user.language if user.language in LANGUAGES else "en"
+        ),
         "telegram_id": user.telegram_id,
         "first_name": user.first_name,
         "last_name": user.last_name,
         "study_group": user.study_group,
         "telegram_username": user.telegram_username,
         "profile_completed": user.profile_completed,
+        "registration_band": (user.registration_band or {}).get("name"),
+        "moderation_reason": user.moderation_reason,
+        "tour_pending": user.tour_pending,
+        "notifications": {
+            "enabled": user.notifications_enabled,
+            "bands": user.band_notifications_enabled,
+            "reminders": user.rehearsal_reminders_enabled,
+            "reminder_minutes": user.reminder_minutes,
+        },
         "group": {"id": group.id, "slug": group.slug, "title": group.title} if group else None,
         "is_admin": await holds_admin_role(session, user),
         "roles": [
@@ -482,6 +525,7 @@ async def me(
             for item in await role_service.user_assignments(session, user)
         ],
         "permissions": await permission_summary(session, user),
+        "support_username": settings.webapp_support_username or None,
         "bot_username": await bot_identity.bot_username(),  # for band invite links
     }
 
@@ -494,3 +538,111 @@ async def locale(language: str) -> dict[str, str]:
     strings = {key: value for key, value in load_locale("ru").items() if key.startswith(LOCALE_NAMESPACE)}
     strings.update({key: value for key, value in load_locale(language).items() if key.startswith(LOCALE_NAMESPACE)})
     return strings
+
+
+@router.get("/register/invite")
+async def registration_invite(
+    code: str = Query(min_length=1, max_length=30),
+    identity: WebAppIdentity = Depends(webapp_identity),
+    session: AsyncSession = Depends(get_session),
+) -> dict:
+    band = await session.scalar(select(Band).where(Band.invite_code == code.strip().upper()))
+    if band is None:
+        raise NotFoundError("Invite code not found")
+    return {"name": band.name}
+
+
+@router.post("/register")
+async def register(
+    payload: Registration,
+    identity: WebAppIdentity = Depends(fresh_webapp_identity),
+    session: AsyncSession = Depends(get_session),
+) -> dict:
+    user = identity.user
+    prior_registration = False
+    if user is not None:
+        await session.refresh(user, with_for_update=True)
+        if user.status not in {"pending", "rejected", "deleted"}:
+            raise ForbiddenError("Registration cannot be changed")
+        if user.registration_retry_after and user.registration_retry_after > now_local():
+            raise ConflictError("Registration is not yet available")
+        prior_registration = user.profile_completed and user.status == "pending"
+    else:
+        user = User(telegram_id=int(identity.telegram_user["id"]), language=_telegram_language(identity.telegram_user.get("language_code")))
+        session.add(user)
+    group = await session.scalar(select(Group).where(Group.slug == "music"))
+    choice = {"mode": payload.band_choice, "instrument_role": payload.instrument_role.strip()}
+    if payload.band_choice == "join":
+        band = await session.scalar(select(Band).where(Band.invite_code == (payload.invite_code or "").strip().upper()))
+        if band is None:
+            raise NotFoundError("Invite code not found")
+        choice.update(band_id=band.id, name=band.name)
+        user.group_id = band.group_id or (group.id if group else None)
+    else:
+        if payload.band_choice == "create":
+            if not (payload.band_name or "").strip():
+                raise ConflictError("Enter a band name")
+            choice["name"] = payload.band_name.strip()
+        user.group_id = group.id if group else None
+    for key, value in payload.model_dump(include={"first_name", "last_name", "study_group", "language"}, exclude_none=True).items():
+        setattr(user, key, value)
+    username = identity.telegram_user.get("username")
+    if username:
+        await session.execute(
+            update(User).where(func.lower(User.telegram_username) == username.lower(), User.telegram_id != user.telegram_id)
+            .values(telegram_username=None)
+        )
+    user.telegram_username = username
+    user.status = "pending"
+    user.moderation_reason = None
+    user.registration_retry_after = None
+    user.registration_band = choice
+    try:
+        await session.flush()
+    except IntegrityError as error:
+        await session.rollback()
+        raise ConflictError("Registration changed. Reload and try again") from error
+    await log_action(session, user.id, "user.register", "user", user.telegram_id, "Заявка из Mini App")
+    if not prior_registration and await admin_service.get_registration_notify_mode(session) != "off":
+        for moderator in await holders_of(session, "users.moderate", user.group_id):
+            if moderator.notifications_enabled:
+                outbox.queue_notification(session, moderator.telegram_id,
+                    t(moderator.language, "registration.new").format(name=person_name(user)),
+                    screen="admin", language=moderator.language)
+    await outbox.commit_and_publish(session)
+    return {"status": user.status, "band": choice.get("name")}
+
+
+@router.put("/me")
+async def edit_profile(
+    payload: ProfileUpdate,
+    user: User = Depends(fresh_webapp_user),
+    session: AsyncSession = Depends(get_session),
+) -> dict:
+    await user_service.update_profile(session, user.telegram_id, **payload.model_dump(exclude_none=True))
+    return {"ok": True}
+
+
+@router.put("/me/notifications")
+async def edit_notifications(
+    payload: NotificationUpdate,
+    user: User = Depends(fresh_webapp_user),
+    session: AsyncSession = Depends(get_session),
+) -> dict:
+    user.notifications_enabled = payload.enabled
+    user.band_notifications_enabled = payload.bands
+    user.rehearsal_reminders_enabled = payload.reminders
+    user.reminder_minutes = sorted(set(payload.reminder_minutes))
+    await session.commit()
+    return {"ok": True}
+
+
+@router.post("/me/tour")
+async def complete_tour(user: User = Depends(fresh_webapp_user), session: AsyncSession = Depends(get_session)) -> dict:
+    user.tour_pending = False
+    await session.commit()
+    return {"ok": True}
+
+
+router.include_router(concert_router)
+router.include_router(views_router)

@@ -185,7 +185,7 @@ async def update_limits(
         weekly = int(weekly_hours * 60)
     if daily_hours is not None:
         daily = int(daily_hours * 60)
-    if daily and daily > weekly:
+    if weekly and daily > weekly:
         raise ConflictError("Daily limit cannot be longer than the weekly limit")
     if weekly_hours is not None:
         await update_weekly_booking_limit(session, telegram_id, weekly_hours, commit=False)

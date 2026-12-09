@@ -1,12 +1,12 @@
 from io import BytesIO
 
 from openpyxl import Workbook
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from app.core.timezone import now_local
-from app.db.models import BandMember, Event, EventApplication, EventApplicationMember, EventStatus, PersonalEventHistory
+from app.db.models import BandMember, Event, EventApplication, EventApplicationMember, EventStatus, HistoryPhoto, PersonalEventHistory
 from app.services.errors import ConflictError, ForbiddenError, NotFoundError
 from app.services.permissions import require_permission
 from app.services.users import get_user_by_telegram_id, require_approved
@@ -55,6 +55,8 @@ async def update_event(session: AsyncSession, event_id: int, telegram_id: int, *
     event = result.scalar_one_or_none()
     if event is None:
         raise NotFoundError("Event not found")
+    if event.concert_stage is not None:
+        raise ConflictError("Manage this concert in the Mini App")
     for key, value in data.items():
         setattr(event, key, value)
     changed = ", ".join(sorted(data.keys())) or "без изменений"
@@ -78,10 +80,10 @@ async def list_events(session: AsyncSession) -> list[Event]:
 
 
 async def _require_open_event(session: AsyncSession, event_id: int) -> Event:
-    event = (await session.execute(select(Event).where(Event.id == event_id))).scalar_one_or_none()
+    event = (await session.execute(select(Event).where(Event.id == event_id).with_for_update())).scalar_one_or_none()
     if event is None:
         raise NotFoundError("Event not found")
-    if event.status != EventStatus.OPEN.value:
+    if event.concert_stage is not None or event.status != EventStatus.OPEN.value:
         raise ConflictError("Applications for this event are closed")
     if event.submission_deadline is not None and now_local().date() > event.submission_deadline:
         raise ConflictError("The submission deadline for this event has passed")
@@ -338,6 +340,8 @@ async def delete_application(session: AsyncSession, telegram_id: int, applicatio
     if application is None:
         raise NotFoundError("Application not found")
     user = await _require_application_manager(session, telegram_id, application)
+    if application.event.concert_stage is not None:
+        raise ConflictError("Manage this concert in the Mini App")
     deleted = {
         "id": application.id,
         "event_title": application.event.title,
@@ -396,6 +400,10 @@ async def list_user_event_history(session: AsyncSession, telegram_id: int) -> li
     for member in result.scalars().unique():
         application = member.application
         event = application.event
+        if event.concert_stage is not None and (
+            event.concert_stage != "published" or event.event_date >= now_local().date() or application.decision != "accepted"
+        ):
+            continue
         rows.append(
             {
                 "id": application.id,
@@ -406,6 +414,8 @@ async def list_user_event_history(session: AsyncSession, telegram_id: int) -> li
                 "event_date": event.event_date.isoformat(),
                 "event_location": event.location,
                 "event_status": event.status,
+                "concert_stage": event.concert_stage,
+                "decision": application.decision,
                 "band_id": application.band_id,
                 "band_name": application.band.name,
                 "song_title": application.song_title,
@@ -422,7 +432,7 @@ async def list_user_event_history(session: AsyncSession, telegram_id: int) -> li
     return sorted(rows, key=lambda item: item["event_date"], reverse=True)
 
 
-async def create_personal_event_history(session: AsyncSession, telegram_id: int, **data) -> PersonalEventHistory:
+async def create_personal_event_history(session: AsyncSession, telegram_id: int, *, journal: bool = True, **data) -> PersonalEventHistory:
     from app.services.audit import log_action
 
     user = await get_user_by_telegram_id(session, telegram_id)
@@ -432,14 +442,15 @@ async def create_personal_event_history(session: AsyncSession, telegram_id: int,
     item = PersonalEventHistory(user_id=user.id, **data)
     session.add(item)
     await session.flush()
-    await log_action(
-        session,
-        user.id,
-        "event.history.personal.create",
-        "personal_event_history",
-        item.id,
-        f"Добавил личное мероприятие: {item.title} ({item.event_date.isoformat()})",
-    )
+    if journal:
+        await log_action(
+            session,
+            user.id,
+            "event.history.personal.create",
+            "personal_event_history",
+            item.id,
+            f"Добавил личное мероприятие: {item.title} ({item.event_date.isoformat()})",
+        )
     await session.commit()
     await session.refresh(item)
     return item
@@ -459,7 +470,7 @@ async def get_personal_event_history(session: AsyncSession, telegram_id: int, it
     return _personal_event_to_row(item)
 
 
-async def update_personal_event_history(session: AsyncSession, telegram_id: int, item_id: int, **data) -> PersonalEventHistory:
+async def update_personal_event_history(session: AsyncSession, telegram_id: int, item_id: int, *, journal: bool = True, **data) -> PersonalEventHistory:
     from app.services.audit import log_action
 
     user = await get_user_by_telegram_id(session, telegram_id)
@@ -474,20 +485,21 @@ async def update_personal_event_history(session: AsyncSession, telegram_id: int,
         raise NotFoundError("Personal event not found")
     for key, value in data.items():
         setattr(item, key, value)
-    await log_action(
-        session,
-        user.id,
-        "event.history.personal.update",
-        "personal_event_history",
-        item.id,
-        f"Обновил личное мероприятие #{item.id}: {item.title}",
-    )
+    if journal:
+        await log_action(
+            session,
+            user.id,
+            "event.history.personal.update",
+            "personal_event_history",
+            item.id,
+            f"Обновил личное мероприятие #{item.id}: {item.title}",
+        )
     await session.commit()
     await session.refresh(item)
     return item
 
 
-async def delete_personal_event_history(session: AsyncSession, telegram_id: int, item_id: int) -> dict:
+async def delete_personal_event_history(session: AsyncSession, telegram_id: int, item_id: int, *, journal: bool = True) -> dict:
     from app.services.audit import log_action
 
     user = await get_user_by_telegram_id(session, telegram_id)
@@ -501,14 +513,16 @@ async def delete_personal_event_history(session: AsyncSession, telegram_id: int,
     if item is None:
         raise NotFoundError("Personal event not found")
     deleted = _personal_event_to_row(item)
-    await log_action(
-        session,
-        user.id,
-        "event.history.personal.delete",
-        "personal_event_history",
-        item.id,
-        f"Удалил личное мероприятие #{item.id}: {item.title}",
-    )
+    if journal:
+        await log_action(
+            session,
+            user.id,
+            "event.history.personal.delete",
+            "personal_event_history",
+            item.id,
+            f"Удалил личное мероприятие #{item.id}: {item.title}",
+        )
+    await session.execute(delete(HistoryPhoto).where(HistoryPhoto.history_id == item.id))
     await session.delete(item)
     await session.commit()
     return deleted

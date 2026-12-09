@@ -324,7 +324,10 @@ async def test_limits_change_only_what_is_sent(client, make_user):
     off = await client.put(f"{SETTINGS}/limits", json={"daily_hours": 0, "max_future_bookings": 0}, headers=headers)
     assert off.json() == {"weekly_hours": 3.5, "daily_hours": 0, "max_future_bookings": 0}
 
-    for bad in ({"weekly_hours": 0}, {"weekly_hours": 25}, {"daily_hours": -1}, {"max_future_bookings": 101}):
+    unlimited = await client.put(f"{SETTINGS}/limits", json={"weekly_hours": 0}, headers=headers)
+    assert unlimited.status_code == 200 and unlimited.json()["weekly_hours"] == 0
+
+    for bad in ({"weekly_hours": 25}, {"daily_hours": -1}, {"max_future_bookings": 101}):
         assert (await client.put(f"{SETTINGS}/limits", json=bad, headers=headers)).status_code == 422
 
 

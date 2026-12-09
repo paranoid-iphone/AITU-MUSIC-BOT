@@ -2,7 +2,7 @@ from datetime import date, datetime, time
 from enum import Enum
 from uuid import uuid4
 
-from sqlalchemy import JSON, BigInteger, Boolean, Date, DateTime, ForeignKey, Integer, String, Time, UniqueConstraint, true
+from sqlalchemy import JSON, BigInteger, Boolean, Date, DateTime, ForeignKey, Integer, LargeBinary, String, Time, UniqueConstraint, false, true
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
 from app.core.timezone import utcnow
@@ -127,6 +127,11 @@ class User(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, onupdate=utcnow)
 
+    registration_band: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    tour_pending: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
+    band_notifications_enabled: Mapped[bool] = mapped_column(Boolean, default=True, server_default=true())
+    reminder_minutes: Mapped[list[int] | None] = mapped_column(JSON, nullable=True)
+
     bands_created: Mapped[list["Band"]] = relationship(back_populates="creator", foreign_keys="Band.creator_id")
     memberships: Mapped[list["BandMember"]] = relationship(back_populates="user")
 
@@ -204,6 +209,7 @@ class Booking(Base):
     repeat_offered_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     # Club-local moments the rehearsal reminders went out (services/reminders.py); cleared when the booking is moved.
     reminded_evening_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    reminder_deliveries: Mapped[list[str] | None] = mapped_column(JSON, nullable=True)
     reminded_soon_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
 
@@ -350,12 +356,19 @@ class Event(Base):
     created_by_id: Mapped[int] = mapped_column(ForeignKey("users.id"))
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
 
+    concert_stage: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    concert_start: Mapped[time | None] = mapped_column(Time, nullable=True)
+    concert_limits: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    dress_start: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    dress_end: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    draft_order: Mapped[list[int] | None] = mapped_column(JSON, nullable=True)
+    published_order: Mapped[list[int] | None] = mapped_column(JSON, nullable=True)
+
     applications: Mapped[list["EventApplication"]] = relationship(back_populates="event", cascade="all, delete-orphan")
 
 
 class EventApplication(Base):
     __tablename__ = "event_applications"
-    __table_args__ = (UniqueConstraint("event_id", "band_id", name="uq_event_band_application"),)
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     event_id: Mapped[int] = mapped_column(ForeignKey("events.id"))
@@ -363,6 +376,10 @@ class EventApplication(Base):
     submitted_by_id: Mapped[int] = mapped_column(ForeignKey("users.id"))
     song_title: Mapped[str | None] = mapped_column(String(150), nullable=True)
     submitted_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+    video_url: Mapped[str | None] = mapped_column(String(2048), nullable=True)
+    decision: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    decision_comment: Mapped[str | None] = mapped_column(String(500), nullable=True)
 
     event: Mapped[Event] = relationship(back_populates="applications")
     band: Mapped[Band] = relationship()
@@ -395,3 +412,22 @@ class PersonalEventHistory(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, onupdate=utcnow)
 
     user: Mapped[User] = relationship()
+
+
+
+class HistoryPhoto(Base):
+    __tablename__ = "history_photos"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    history_id: Mapped[int] = mapped_column(ForeignKey("personal_event_history.id", ondelete="CASCADE"), index=True)
+    content: Mapped[bytes] = mapped_column(LargeBinary)
+
+
+class WebAppNotice(Base):
+    __tablename__ = "webapp_notices"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    telegram_id: Mapped[int] = mapped_column(BigInteger, index=True)
+    text: Mapped[str] = mapped_column(String(2000))
+    screen: Mapped[str] = mapped_column(String(30))
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)

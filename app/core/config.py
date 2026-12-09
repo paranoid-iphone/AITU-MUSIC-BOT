@@ -20,6 +20,7 @@ class Settings(BaseSettings):
     initial_admin_telegram_ids: str = ""
     registration_retry_hours: int = 24
     default_language: str = "ru"
+    webapp_support_username: str = ""
     timezone: str = "Asia/Almaty"
     weekly_planning_enabled: bool = False
     allocation_time: str = "18:00"

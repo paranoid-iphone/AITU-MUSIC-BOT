@@ -11,10 +11,11 @@ evening one only goes out on the day before, the "soon" one only before the star
 from datetime import datetime, timedelta, timezone, time
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import or_, select
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
+from app.bot.i18n import t
 from app.core.config import settings
 from app.core.timezone import now_local
 from app.db.models import Band, BandMember, Booking, BookingStatus, User, UserStatus
@@ -63,7 +64,6 @@ async def send_reminders(session: AsyncSession) -> int:
             Booking.purpose != "staff",
             Booking.booking_date >= now.date(),
             Booking.booking_date <= tomorrow,
-            or_(Booking.reminded_evening_at.is_(None), Booking.reminded_soon_at.is_(None)),
         )
         .options(
             selectinload(Booking.band).selectinload(Band.members).selectinload(BandMember.user),
@@ -71,11 +71,33 @@ async def send_reminders(session: AsyncSession) -> int:
             selectinload(Booking.created_by),
         )
         .order_by(Booking.booking_date, Booking.start_time)
+        .with_for_update(skip_locked=True)
         .execution_options(populate_existing=True)  # a session that saw the band before must not serve stale members
     )
     reminded = 0
     for booking in result.scalars().unique():
         start = datetime.combine(booking.booking_date, booking.start_time)
+        recipients = _recipients(booking)
+        delivered = set(booking.reminder_deliveries or ())
+        previous = set(delivered)
+        for person in recipients:
+            for minutes in person.reminder_minutes or []:
+                marker = f"{person.id}:{minutes}"
+                due = start - timedelta(minutes=minutes)
+                if marker in delivered or not due <= now < min(due + timedelta(minutes=10), start):
+                    continue
+                if _created_local(booking) > due:
+                    continue
+                message = t(person.language, "reminder.custom").format(
+                    start=start.strftime("%d.%m %H:%M"), band=booking.band.name if booking.band else "",
+                )
+                queue_rehearsal_reminder(session, person.telegram_id, message, t(person.language, "reminder.disable"))
+                delivered.add(marker)
+        custom_sent = delivered != previous
+        if custom_sent:
+            booking.reminder_deliveries = sorted(delivered)
+            reminded += 1
+        recipients = [person for person in recipients if person.reminder_minutes is None]
         if booking.reminded_soon_at is None and start - SOON_BEFORE <= now < start:
             # Settles the evening one too: a rehearsal at 00:30 must not get "tomorrow" after "today".
             booking.reminded_soon_at = now
@@ -88,8 +110,13 @@ async def send_reminders(session: AsyncSession) -> int:
             text = _text(booking, "Завтра")
         else:
             continue
-        for person in _recipients(booking):
-            queue_rehearsal_reminder(session, person.telegram_id, text, TURN_OFF_BUTTON)
-        reminded += 1
+        for person in recipients:
+            if person.language != "ru":
+                text = t(person.language, "reminder.custom").format(
+                    start=start.strftime("%d.%m %H:%M"), band=booking.band.name if booking.band else "",
+                )
+            queue_rehearsal_reminder(session, person.telegram_id, text, TURN_OFF_BUTTON if person.language == "ru" else t(person.language, "reminder.disable"))
+        if not custom_sent:
+            reminded += 1
     await commit_and_publish(session)
     return reminded

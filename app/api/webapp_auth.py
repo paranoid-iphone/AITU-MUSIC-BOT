@@ -81,3 +81,15 @@ async def fresh_webapp_user(
 ) -> User:
     """Approved member whose sign-in is less than an hour old, for anything that changes data."""
     return _require_approved(await _identity(session, x_telegram_init_data, MUTATION_MAX_AGE_SECONDS))
+
+
+
+async def fresh_webapp_identity(
+    x_telegram_init_data: str | None = Header(default=None),
+    session: AsyncSession = Depends(get_session),
+) -> WebAppIdentity:
+    """A recent signed session, including members who have yet to register."""
+    identity = await _identity(session, x_telegram_init_data, MUTATION_MAX_AGE_SECONDS)
+    if identity is None:
+        raise UnauthorizedError("Invalid or expired Telegram session")
+    return identity
