@@ -36,8 +36,6 @@ _FIXED_MESSAGES = (
     ("start_in_past", "Start time must be in the future"),
     ("booking_window", "Booking must start in the future and within the next 7 days"),
     ("date_window", "Booking date must be within the next 7 days"),
-    ("week_not_open", "That week is not open for booking yet"),
-    ("week_mode", "Choose a rolling week or a week from Monday"),
     ("past_booking", "Past bookings cannot be changed"),
     ("cancelled_booking", "Cancelled booking cannot be changed"),
     ("already_cancelled", "Booking is already cancelled"),

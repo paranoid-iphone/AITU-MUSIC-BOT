@@ -8,13 +8,11 @@ mode (requests with priorities and an automatic Sunday allocation) can replace t
 ## How booking works
 
 By default (`WEEKLY_PLANNING_ENABLED=false`) the room uses a **sliding 7-day window**: at any moment a band can book any
-free 30-minute-step slot that starts within the next 7 days, first come first served. Everyone sees who booked each slot
+free 30-minute-step slot that starts within the next 7 days, first come first served. Each member picks how their own grid starts, from today or from this week's Monday (the days already over show what
+was played); the switch is above the grid and only changes the view. Everyone sees who booked each slot
 and who is responsible for that band, so people can agree among themselves. Admins can cap how much one band takes:
 the Mini App's *Админ → Настройки* tab has the weekly and daily limits and **«Макс. броней на номер»** (how many
-not-yet-started bookings a band may hold at once; 0 = no cap). The same tab's **«Неделя в расписании»** switches the
-window to **calendar weeks from Monday**: the grid shows Monday to Sunday of the current week (days already over are
-hatched), the next week appears and opens for booking on a chosen day and time of the current one (default Sunday 18:00),
-and a band's weekly limit counts per calendar week, rehearsals already held included. Users who switched notifications off in their profile get no bot messages
+not-yet-started bookings a band may hold at once; 0 = no cap). Users who switched notifications off in their profile get no bot messages
 about schedule changes; the change itself is still recorded in the history.
 
 ## Optional: weekly planning

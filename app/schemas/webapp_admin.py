@@ -1,7 +1,7 @@
 from datetime import time
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, Field
 
 
 class WebAppModerate(BaseModel):
@@ -48,14 +48,3 @@ class WebAppPersonalUpdate(BaseModel):
 
 class WebAppRegistrationNotifyUpdate(BaseModel):
     mode: Literal["chat", "mini_app", "off"]
-
-
-class WebAppWeekUpdate(BaseModel):
-    """How the schedule's week runs: from today (rolling) or the calendar week from Monday, whose next week opens
-    on `open_day` (0 = Monday … 6 = Sunday) at `open_time`."""
-
-    model_config = ConfigDict(extra="forbid")
-
-    mode: Literal["rolling", "monday"]
-    open_day: int = Field(default=6, ge=0, le=6)
-    open_time: time = time(18, 0)

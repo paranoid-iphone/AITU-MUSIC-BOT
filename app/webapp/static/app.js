@@ -369,7 +369,10 @@ function renderSelectionBar() {
 }
 
 async function renderSchedule(screen, token) {
-  const [data, { notices }, dressDay] = await Promise.all([api("/schedule"), api("/notices"), api("/concerts/today-dress")]);
+  const view = await gridStart();
+  const [data, { notices }, dressDay] = await Promise.all([
+    api(view === "monday" ? "/schedule?from=monday" : "/schedule"), api("/notices"), api("/concerts/today-dress"),
+  ]);
   if (token !== state.renderToken) return;
   state.data = data;
   state.free = new Map(Object.entries(data.free_slots).map(([date, times]) => [date, new Set(times)]));
@@ -478,27 +481,16 @@ async function renderSchedule(screen, token) {
   const previous = screen.querySelector(".grid-wrap");
   const wrap = el("div", { className: "grid-wrap" }, [table]);
   const hintKey = bookable ? "webapp.select.hint" : "webapp.select.hint_readonly";
-  const opens = data.next_week_opens_at;
-  const hint = el("div", { className: "notice hint" }, [
-    t(hintKey),
-    opens ? el("div", { className: "next-week", text: tx("Следующая неделя откроется {0} в {1}.", `${weekdayLabel(opens.slice(0, 10))} ${shortDate(opens.slice(0, 10))}`, opens.slice(11, 16)) }) : null,
-  ]);
-  screen.replaceChildren(...[...noticeCards(notices), pendingCard(), dressBanner(dressDay), myStrip(data), hint, scheduleLegend(data), wrap].filter(Boolean));
-  if (previous) {
+  const hint = el("div", { className: "notice hint", text: t(hintKey) });
+  screen.replaceChildren(...[...noticeCards(notices), pendingCard(), dressBanner(dressDay), myStrip(data), hint, scheduleLegend(data), gridStartSwitch(view), wrap].filter(Boolean));
+  if (previous && !state.gridScrollReset) {
     wrap.scrollLeft = previous.scrollLeft;
     wrap.scrollTop = previous.scrollTop;
-  } else if (data.week_mode === "monday") {
-    // weeks from Monday: start at today's column, the days before it are over
-    const today = table.querySelector("th.today");
-    const timeColumn = table.querySelector("th");
-    if (today && timeColumn && today !== timeColumn) {
-      const left = today.getBoundingClientRect().left - timeColumn.getBoundingClientRect().right;
-      wrap.scrollLeft = Math.max(0, left);
-    }
   }
+  state.gridScrollReset = false;
   applySelection();
   document.getElementById("meta").textContent =
-    `${data.week_mode === "monday" ? tx("Расписание на неделю") : t("webapp.schedule.subtitle")} · ${t("webapp.updated")} ${data.now.slice(11, 16)}`;
+    `${t("webapp.schedule.subtitle")} · ${t("webapp.updated")} ${data.now.slice(11, 16)}`;
 }
 
 function bookingBlock(item) {
@@ -515,8 +507,59 @@ function bookingBlock(item) {
   ]);
   block.dataset.id = String(item.id);
   if (item.is_mine) block.classList.add("mine");
+  if (item.past) { // the "from Monday" view: a rehearsal already played, shown for the record only
+    block.classList.add("past");
+    block.removeAttribute("role");
+    block.removeAttribute("tabindex");
+    return block;
+  }
   block.addEventListener("click", () => openBookingCard(item));
   return block;
+}
+
+/* ---------- where the grid starts: each person's own choice ---------- */
+// "today": today and the next 6 days; "monday": from this week's Monday, the days already over shown greyed.
+// Only the view changes: what can be booked is the same 7 days ahead. Kept in Telegram's CloudStorage (the person's
+// other devices see it too), with localStorage as the fallback outside Telegram.
+const GRID_START_KEY = "grid_start";
+const GRID_STARTS = [["today", N_("С сегодня")], ["monday", N_("С понедельника")]];
+const validGridStart = (value) => (value === "monday" || value === "today" ? value : null);
+function cloudStorage() {
+  return tg && tg.CloudStorage && (!tg.isVersionAtLeast || tg.isVersionAtLeast("6.9")) ? tg.CloudStorage : null;
+}
+async function gridStart() {
+  if (state.gridStart) return state.gridStart;
+  let stored = null;
+  try { stored = validGridStart(localStorage.getItem(`aitu-${GRID_START_KEY}`)); } catch {}
+  const cloud = cloudStorage();
+  if (cloud) {
+    const fromCloud = await new Promise((resolve) => {
+      const timer = setTimeout(() => resolve(null), 800); // never hold the schedule up for it
+      try {
+        cloud.getItem(GRID_START_KEY, (error, value) => { clearTimeout(timer); resolve(error ? null : validGridStart(value)); });
+      } catch { clearTimeout(timer); resolve(null); }
+    });
+    stored = fromCloud || stored;
+  }
+  state.gridStart = stored || "today";
+  return state.gridStart;
+}
+function setGridStart(value) {
+  if (state.gridStart === value) return;
+  state.gridStart = value;
+  state.gridScrollReset = true; // the other view has other columns: start from its first day
+  try { localStorage.setItem(`aitu-${GRID_START_KEY}`, value); } catch {}
+  const cloud = cloudStorage();
+  if (cloud) { try { cloud.setItem(GRID_START_KEY, value); } catch {} }
+  render();
+}
+function gridStartSwitch(current) {
+  return el("div", { className: "segments grid-start", role: "group", "aria-label": tx("Начало таблицы") }, GRID_STARTS.map(([value, label]) => {
+    const node = el("button", { type: "button", className: `segment${value === current ? " active" : ""}`, text: tx(label) });
+    node.setAttribute("aria-pressed", String(value === current));
+    node.addEventListener("click", () => setGridStart(value));
+    return node;
+  }));
 }
 
 // DSVR / admin: may take the room for the club ("Для кого" → the club) — /priority.
@@ -1847,43 +1890,6 @@ function openPersonalConfirm(enabled) {
   });
 }
 
-// "Opens on …": the day the next week of the schedule becomes visible and bookable (weeks from Monday).
-const OPEN_DAYS = [N_("в понедельник"), N_("во вторник"), N_("в среду"), N_("в четверг"), N_("в пятницу"), N_("в субботу"), N_("в воскресенье")];
-
-function weekSummary(week) {
-  return week.mode === "monday"
-    ? tx("С понедельника по воскресенье · следующая неделя открывается {0} в {1}", tx(OPEN_DAYS[week.open_day]), week.open_time)
-    : tx("Сегодня и 6 дней вперёд");
-}
-
-function openWeekForm(week) {
-  const mode = el("select", { id: "settings-week-mode" }, [
-    el("option", { value: "rolling", text: tx("Сегодня и 6 дней вперёд") }),
-    el("option", { value: "monday", text: tx("С понедельника по воскресенье") }),
-  ]);
-  mode.value = week.mode;
-  const day = el("select", { id: "settings-week-day" }, OPEN_DAYS.map((text, index) => el("option", { value: String(index), text: tx(text) })));
-  day.value = String(week.open_day);
-  const time = inputField(tx("Во сколько"), "settings-week-time", { type: "time", step: "1800" }, week.open_time);
-  const dayField = { input: day, field: el("label", {}, [tx("Следующая неделя открывается"), day]) };
-  const hint = el("div", { className: "meta" });
-  const sync = () => {
-    const monday = mode.value === "monday";
-    dayField.field.style.display = time.field.style.display = monday ? "" : "none";
-    time.input.required = monday;
-    hint.textContent = monday
-      ? tx("В сетке — пн–вс текущей недели. Следующая неделя появится и откроется для записи в выбранный день. Лимит коллектива считается по календарной неделе.")
-      : tx("В сетке — сегодня и 6 дней вперёд, записаться можно на 7 дней вперёд. Лимит коллектива считается за эти 7 дней.");
-  };
-  mode.addEventListener("change", sync);
-  sync();
-  openSettingsForm(
-    tx("Неделя в расписании"),
-    [{ input: mode, field: el("label", {}, [tx("Расписание начинается"), mode]) }, { field: hint }, dayField, time],
-    ([value, , openDay, openTime]) => putSettings("week", { mode: value, open_day: Number(openDay), open_time: openTime || "18:00" }),
-  );
-}
-
 const REGISTRATION_MODES = ["chat", "mini_app", "off"];
 
 function openRegistrationForm(current) {
@@ -1905,10 +1911,6 @@ function settingsCards(settings) {
   );
   return [
     el("div", { className: "card" }, [el("h2", { text: t("webapp.admin.settings.days") }), ...dayRows]),
-    el("div", { className: "card" }, [
-      el("h2", { text: tx("Неделя в расписании") }),
-      settingsRow(weekSummary(settings.week), "", () => openWeekForm(settings.week)),
-    ]),
     el("div", { className: "card" }, [
       el("h2", { text: t("webapp.admin.settings.window") }),
       settingsRow(`${settings.window.start_time}–${settings.window.end_time}`, "", () => openWindowForm(settings.window)),
@@ -2291,7 +2293,7 @@ function dayHeader(day, data) {
   const closure = data.day_closures.find((item) => item.date === day.date);
   const admin = can("settings.manage");
   const special = Boolean(hours || closure);
-  const th = el("th", { className: [day.date === data.today ? "today" : "", special ? "special" : ""].filter(Boolean).join(" ") });
+  const th = el("th", { className: [day.date === data.today ? "today" : "", day.date < data.today ? "past" : "", special ? "special" : ""].filter(Boolean).join(" ") });
   th.dataset.date = day.date;
   const name = el("span", { className: "day-name" }, [t(`webapp.weekday.${day.weekday}`), " ", shortDate(day.date)]);
   const chip = closure ? el("span", { className: "hours-chip closed-chip", text: tx("Закрыто") })

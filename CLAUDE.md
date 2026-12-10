@@ -83,14 +83,13 @@ Two processes share one codebase and talk over HTTP + Redis:
 
 ### Booking model and weekly planning
 
-The default model is a sliding 7-day window (`WEEKLY_PLANNING_ENABLED=false`, the default). The club setting
-`schedule_week_mode` (`rolling` | `monday`, Settings tab, `admin.update_week_settings`) can make it calendar weeks: everything that
-asks "which days, bookable until when" goes through `bookings.schedule_horizon()` (`Horizon`: `first_day`, `last_day`,
-`bookable_until`, `next_week_opens_at`; the next week opens at `next_week_open_day` / `_time` of the current one), and
-`get_band_booked_minutes_in_window(..., target_date=)` counts the limit per calendar week of that date. Do not add a new
-`now + timedelta(days=7)`. The bot's picture takes the first day from internal `GET /bookings/horizon`. The bot hides the planning
+The default model is a sliding 7-day window (`WEEKLY_PLANNING_ENABLED=false`, the default); the bot hides the planning
 buttons and `plan:*` entry points then (`settings.weekly_planning_enabled` is read by the bot process too). The optional
 `club_settings` key `max_future_bookings_per_band` (0 = off) caps a band's not-yet-started bookings in `create_booking`.
+Where the Mini App's grid starts is each person's own choice, not a rule: the switch «С сегодня / С понедельника» above the
+grid (kept in Telegram `CloudStorage`, key `grid_start`, localStorage outside Telegram) asks `/webapp/api/schedule?from=monday`,
+which adds this week's days already over with their rehearsals (`list_schedule(since=)`, rows `past`, never `can_manage`).
+What can be booked and the band limits stay the sliding window either way.
 Users with `notifications_enabled=False` are skipped when queuing notifications (history is still written).
 "Repeat next week": the slot a week after a booking only enters the sliding window once that booking has started, so an
 APScheduler interval job (`run_repeat_offers`, every 5 min, always on) calls `services/repeat_offers.offer_repeats`: for bookings

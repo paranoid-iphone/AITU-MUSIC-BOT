@@ -168,12 +168,9 @@ def _week_days(today: date) -> list[date]:
     return [today + timedelta(days=offset) for offset in range(DAYS)]
 
 
-def render_schedule_image(
-    bookings: list[dict], day_closures: list[dict] | None = None, generated_at: datetime | None = None, first_day: date | None = None
-) -> bytes:
-    """Seven days from today, or with `first_day` (weeks from Monday) the calendar week, days already over hatched."""
+def render_schedule_image(bookings: list[dict], day_closures: list[dict] | None = None, generated_at: datetime | None = None) -> bytes:
     now = generated_at or now_local()
-    days = _week_days(first_day or now.date())
+    days = _week_days(now.date())
     grid_top = TOP_PAD + TITLE_H + HEADER_H
     grid_h = ((END_HOUR - START_HOUR) * 2) * ROW_H
     height = grid_top + grid_h + 40
@@ -184,8 +181,7 @@ def render_schedule_image(
 
     _round_rect(draw, (24, 20, WIDTH - 24, height - 20), PANEL, radius=24)
     draw.text((LEFT_GUTTER, TOP_PAD), "AITU Music Club", fill=TEXT, font=FONT_TITLE)
-    subtitle = "Расписание кабинета на неделю" if first_day else "Расписание кабинета на ближайшие 7 дней"
-    draw.text((LEFT_GUTTER, TOP_PAD + 42), subtitle, fill=MUTED, font=FONT_DATE)
+    draw.text((LEFT_GUTTER, TOP_PAD + 42), "Расписание кабинета на ближайшие 7 дней", fill=MUTED, font=FONT_DATE)
     draw.text((WIDTH - 260, TOP_PAD + 12), f"обновлено {now.strftime('%d.%m %H:%M')}", fill=MUTED, font=FONT_DATE)
     legend_x = WIDTH - 420
     legend_y = TOP_PAD + 40
@@ -218,8 +214,6 @@ def render_schedule_image(
     for day_idx, day in enumerate(days):
         if day == now.date():
             _draw_today_past(draw, day_idx, col_w, grid_top, grid_h, now)
-        elif day < now.date():
-            _draw_today_past(draw, day_idx, col_w, grid_top, grid_h, now.replace(hour=END_HOUR, minute=0))
 
     closed_by_date = {item.get("date"): item.get("occupied_by") or "" for item in (day_closures or [])}
     for day_idx, day in enumerate(days):
@@ -235,7 +229,7 @@ def render_schedule_image(
         day_rows = bookings_by_day[day.isoformat()]
         if not day_rows:
             x = LEFT_GUTTER + day_idx * col_w
-            if day.isoformat() in closed_by_date or day < now.date():  # a day already over says «уже прошло»
+            if day.isoformat() in closed_by_date:
                 continue
             label_y = grid_top + 16
             if day == now.date():

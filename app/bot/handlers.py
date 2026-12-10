@@ -371,7 +371,7 @@ def parse_booking_window(value: str) -> tuple[datetime, datetime] | None:
     return parsed[0], parsed[1]
 
 
-def schedule_fingerprint(rows: list[dict], day_closures: list[dict] | None = None, horizon: dict | None = None) -> str:
+def schedule_fingerprint(rows: list[dict], day_closures: list[dict] | None = None) -> str:
     payload = [
         {
             "id": item.get("id"),
@@ -396,7 +396,7 @@ def schedule_fingerprint(rows: list[dict], day_closures: list[dict] | None = Non
         for item in (day_closures or [])
     ]
     raw = json.dumps(
-        {"bookings": payload, "day_closures": closure_payload, **({"horizon": horizon} if horizon else {})},
+        {"bookings": payload, "day_closures": closure_payload},
         ensure_ascii=False,
         sort_keys=True,
         separators=(",", ":"),
@@ -407,16 +407,11 @@ def schedule_fingerprint(rows: list[dict], day_closures: list[dict] | None = Non
 async def get_schedule_image_media() -> tuple[str | BufferedInputFile, str, bool]:
     rows = await api.schedule()
     day_closures = await api.schedule_day_closures()
-    try:
-        horizon = await api.schedule_horizon()
-    except Exception:  # an older backend: the picture starts today
-        horizon = {"mode": "rolling", "first_day": None}
-    fingerprint = schedule_fingerprint(rows, day_closures, horizon)
+    fingerprint = schedule_fingerprint(rows, day_closures)
     cached_file_id = await redis.get(f"{SCHEDULE_IMAGE_FILE_ID_PREFIX}{fingerprint}")
     if cached_file_id:
         return cached_file_id, fingerprint, True
-    first_day = date.fromisoformat(horizon["first_day"]) if horizon.get("mode") == "monday" and horizon.get("first_day") else None
-    image = render_schedule_image(rows, day_closures, first_day=first_day)
+    image = render_schedule_image(rows, day_closures)
     return BufferedInputFile(image, filename="schedule.jpg"), fingerprint, False
 
 
