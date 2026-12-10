@@ -23,6 +23,7 @@ from app.schemas.webapp_admin import (
     WebAppModerate,
     WebAppPersonalUpdate,
     WebAppRegistrationNotifyUpdate,
+    WebAppWeekUpdate,
     WebAppRoleAssign,
     WebAppRoleCreate,
     WebAppRoleUpdate,
@@ -312,6 +313,15 @@ async def set_registration_notify(
     session: AsyncSession = Depends(get_session),
 ) -> dict:
     return {"registration_notify": await admin_service.update_registration_notify_mode(session, admin.telegram_id, payload.mode)}
+
+
+@router.put("/settings/week")
+async def set_week(
+    payload: WebAppWeekUpdate,
+    admin: User = Depends(settings_writer),
+    session: AsyncSession = Depends(get_session),
+) -> dict:
+    return {"week": await admin_service.update_week_settings(session, admin.telegram_id, payload.mode, payload.open_day, payload.open_time)}
 
 
 def _club_local(iso_utc: str) -> str:

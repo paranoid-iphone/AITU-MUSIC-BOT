@@ -25,6 +25,13 @@ async def day_closures(session: AsyncSession = Depends(get_session)):
     return [{**item, "date": item["date"].isoformat()} for item in rows]
 
 
+@router.get("/horizon")
+async def horizon(session: AsyncSession = Depends(get_session)):
+    """The schedule's days for the bot's picture: today + 6, or the calendar week from Monday."""
+    found = await bookings.schedule_horizon(session)
+    return {"mode": found.mode, "first_day": found.first_day.isoformat(), "last_day": found.last_day.isoformat()}
+
+
 @router.post("/{booking_id}/repeat", response_model=BookingRead)
 async def repeat_booking(booking_id: int, payload: BookingRepeat, session: AsyncSession = Depends(get_session)):
     return await repeat_offers.repeat_booking(session, payload.telegram_id, booking_id)

@@ -83,7 +83,12 @@ Two processes share one codebase and talk over HTTP + Redis:
 
 ### Booking model and weekly planning
 
-The default model is a sliding 7-day window (`WEEKLY_PLANNING_ENABLED=false`, the default); the bot hides the planning
+The default model is a sliding 7-day window (`WEEKLY_PLANNING_ENABLED=false`, the default). The club setting
+`schedule_week_mode` (`rolling` | `monday`, Settings tab, `admin.update_week_settings`) can make it calendar weeks: everything that
+asks "which days, bookable until when" goes through `bookings.schedule_horizon()` (`Horizon`: `first_day`, `last_day`,
+`bookable_until`, `next_week_opens_at`; the next week opens at `next_week_open_day` / `_time` of the current one), and
+`get_band_booked_minutes_in_window(..., target_date=)` counts the limit per calendar week of that date. Do not add a new
+`now + timedelta(days=7)`. The bot's picture takes the first day from internal `GET /bookings/horizon`. The bot hides the planning
 buttons and `plan:*` entry points then (`settings.weekly_planning_enabled` is read by the bot process too). The optional
 `club_settings` key `max_future_bookings_per_band` (0 = off) caps a band's not-yet-started bookings in `create_booking`.
 Users with `notifications_enabled=False` are skipped when queuing notifications (history is still written).

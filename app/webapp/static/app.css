@@ -119,6 +119,7 @@ table.schedule {
   border: 1px solid var(--line);
   border-radius: 12px;
   overflow: hidden;
+  overflow: clip; /* rounds the corners without becoming a scroll box, so the sticky time column and header work */
 }
 .schedule th, .schedule td {
   border-right: 1px solid var(--line);
@@ -139,6 +140,10 @@ table.schedule {
 .schedule th.today { color: var(--accent); }
 .schedule .time { width: 64px; padding: 8px; color: var(--hint); font-size: 12px; white-space: nowrap; background: var(--surface); }
 .schedule td { position: relative; height: 54px; min-width: 116px; padding: 4px; }
+/* the time column stays put while the days scroll sideways (weeks from Monday open on today's column) */
+.schedule .time { position: sticky; left: 0; z-index: 1; }
+.schedule td.time { min-width: 52px; }
+.schedule th:first-child { left: 0; z-index: 3; }
 
 /* Blocks are pinned inside their cell so long text is clipped instead of stretching the row. */
 .event {
@@ -375,8 +380,6 @@ body { --col: 1240px; }
   .topbar { padding-inline: calc(max(0px, (100% - var(--col)) / 2) + 24px); }
   main { max-width: var(--col); margin: 0 auto; padding: 20px 24px; }
   .grid-wrap { max-height: calc(100vh - 170px); } /* scroll inside the table so the day header stays visible */
-  .schedule .time { position: sticky; left: 0; z-index: 1; }
-  .schedule th:first-child { left: 0; z-index: 3; }
   .overlay { align-items: center; }
   .sheet { border-radius: 16px; }
 }
@@ -815,3 +818,4 @@ td.off { cursor: help; }
 /* club events (staff): yellow, so they catch the eye */
 :root { --staff: color-mix(in srgb, #f2b705 30%, var(--bg)); }
 #app .event.staff { border-left-color: #c99400; }
+.hint .next-week { margin-top: 4px; font-weight: 600; }

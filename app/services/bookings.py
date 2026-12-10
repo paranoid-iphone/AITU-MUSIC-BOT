@@ -1,3 +1,4 @@
+from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
 
 from sqlalchemy import delete, or_, select, text
@@ -16,6 +17,81 @@ from app.services.users import get_user_by_telegram_id, require_approved
 
 SCHEDULE_DAYS = 7
 DATE_HOURS_PREFIX = "booking_date_hours:"
+
+# How the schedule's week runs (club settings, changed in the Mini App's Settings tab):
+#   rolling: today and the next 6 days; a booking may start up to 7 days ahead; a band's weekly limit is the next 7 days.
+#   monday:  the calendar week, Monday to Sunday; the next week opens at NEXT_WEEK_DAY/TIME of the current one;
+#            a band's weekly limit is per calendar week (the week of the booking's date, past rehearsals included).
+WEEK_MODE_KEY = "schedule_week_mode"
+NEXT_WEEK_DAY_KEY = "next_week_open_day"  # 0 = Monday … 6 = Sunday
+NEXT_WEEK_TIME_KEY = "next_week_open_time"  # HH:MM
+WEEK_MODES = ("rolling", "monday")
+DEFAULT_NEXT_WEEK_DAY = 6
+DEFAULT_NEXT_WEEK_TIME = time(18, 0)
+
+
+@dataclass(frozen=True)
+class Horizon:
+    """What the schedule shows and up to when it can be booked, at one moment."""
+
+    mode: str
+    first_day: date  # the grid's first column
+    last_day: date  # its last column
+    bookable_until: datetime  # a booking must start no later than this
+    next_week_opens_at: datetime | None = None  # monday mode, while the next week is still closed
+
+    @property
+    def days(self) -> list[date]:
+        return [self.first_day + timedelta(days=offset) for offset in range((self.last_day - self.first_day).days + 1)]
+
+
+async def get_week_settings(session: AsyncSession) -> dict:
+    result = await session.execute(select(ClubSetting).where(ClubSetting.key.in_([WEEK_MODE_KEY, NEXT_WEEK_DAY_KEY, NEXT_WEEK_TIME_KEY])))
+    values = {item.key: item.value for item in result.scalars()}
+    mode = values.get(WEEK_MODE_KEY, "rolling")
+    try:
+        open_day = int(values.get(NEXT_WEEK_DAY_KEY, DEFAULT_NEXT_WEEK_DAY))
+        open_time = time.fromisoformat(values.get(NEXT_WEEK_TIME_KEY, DEFAULT_NEXT_WEEK_TIME.strftime("%H:%M")))
+    except ValueError:
+        open_day, open_time = DEFAULT_NEXT_WEEK_DAY, DEFAULT_NEXT_WEEK_TIME
+    return {
+        "mode": mode if mode in WEEK_MODES else "rolling",
+        "open_day": open_day if 0 <= open_day <= 6 else DEFAULT_NEXT_WEEK_DAY,
+        "open_time": open_time,
+    }
+
+
+def week_start(day: date) -> date:
+    return day - timedelta(days=day.weekday())
+
+
+def horizon_for(settings: dict, now: datetime) -> Horizon:
+    if settings["mode"] != "monday":
+        return Horizon("rolling", now.date(), now.date() + timedelta(days=SCHEDULE_DAYS - 1), now + timedelta(days=7))
+    monday = week_start(now.date())
+    opens_at = datetime.combine(monday + timedelta(days=settings["open_day"]), settings["open_time"])
+    last_day = monday + timedelta(days=13 if now >= opens_at else 6)
+    return Horizon("monday", monday, last_day, datetime.combine(last_day, time(23, 59)), None if now >= opens_at else opens_at)
+
+
+async def schedule_horizon(session: AsyncSession, now: datetime | None = None) -> Horizon:
+    return horizon_for(await get_week_settings(session), now or now_local())
+
+
+async def _outside_horizon(session: AsyncSession, booking_date: date, start_dt: datetime, now: datetime) -> str | None:
+    """Why a start is not bookable as far as the week goes (None: it is)."""
+    horizon = await schedule_horizon(session, now)
+    if booking_date < now.date():
+        return "Booking date must be within the next 7 days"
+    if start_dt <= now:
+        return "Booking must start in the future and within the next 7 days"
+    if start_dt > horizon.bookable_until:
+        if horizon.mode == "monday":
+            return "That week is not open for booking yet"
+        if booking_date > horizon.bookable_until.date():
+            return "Booking date must be within the next 7 days"
+        return "Booking must start in the future and within the next 7 days"
+    return None
 
 
 async def seed_default_schedule(session: AsyncSession) -> None:
@@ -147,13 +223,14 @@ async def _ensure_booking_range_valid(
     duration = _duration_minutes(start_time, end_time)
     if duration <= 0 or duration % 30 != 0:
         raise ConflictError("Booking duration must be a positive 30-minute step")
-    if booking_date < now.date() or booking_date > (now + timedelta(days=7)).date():
-        raise ConflictError("Booking date must be within the next 7 days")
+    start_dt = datetime.combine(booking_date, start_time)
+    reason = await _outside_horizon(session, booking_date, start_dt, now)
+    if reason is not None and reason != "Booking must start in the future and within the next 7 days":
+        raise ConflictError(reason)
     if not privileged and not await is_date_open_for_booking(session, booking_date, now):
         raise ConflictError("The schedule for that week is not published yet: send a weekly request instead")
-    start_dt = datetime.combine(booking_date, start_time)
-    if start_dt <= now or start_dt > now + timedelta(days=7):
-        raise ConflictError("Booking must start in the future and within the next 7 days")
+    if reason is not None:
+        raise ConflictError(reason)
     window_start, window_finish = await get_effective_booking_window(session, booking_date)
     if not within_room_hours(start_time, end_time, (window_start, window_finish)):
         raise ConflictError("Booking is outside room working hours")
@@ -284,7 +361,7 @@ async def list_available_slots(
     now = now_local()
     if band_id is not None:
         weekly_limit = await get_weekly_booking_limit_minutes(session)
-        used_minutes = await get_band_booked_minutes_in_window(session, band_id, now)
+        used_minutes = await get_band_booked_minutes_in_window(session, band_id, now, target_date=target_date)
         if used_minutes + duration_minutes > weekly_limit:
             return []
         daily_limit = await get_daily_booking_limit_minutes(session)
@@ -292,7 +369,8 @@ async def list_available_slots(
             used_day_minutes = await get_band_booked_minutes_on_date(session, band_id, target_date)
             if used_day_minutes + duration_minutes > daily_limit:
                 return []
-    if target_date < now.date() or target_date > (now + timedelta(days=7)).date():
+    horizon = await schedule_horizon(session, now)
+    if target_date < now.date() or target_date > horizon.bookable_until.date():
         return []
     if not privileged and not await is_date_open_for_booking(session, target_date, now):
         return []
@@ -304,7 +382,7 @@ async def list_available_slots(
         select(Booking).where(Booking.booking_date == target_date, Booking.status == BookingStatus.CONFIRMED.value)
     )
     booked = [(item.start_time, item.end_time) for item in booked_result.scalars()]
-    window_end = now + timedelta(days=7)
+    window_end = horizon.bookable_until
     window_start, window_finish = await get_effective_booking_window(session, target_date)
     result = []
     generated_id = 1
@@ -334,8 +412,21 @@ async def list_available_slots(
 
 
 async def get_band_booked_minutes_in_window(
-    session: AsyncSession, band_id: int, now: datetime, exclude_booking_id: int | None = None
+    session: AsyncSession, band_id: int, now: datetime, exclude_booking_id: int | None = None, target_date: date | None = None
 ) -> int:
+    """What counts against a band's weekly limit: in the rolling week its bookings of the next 7 days; with weeks from
+    Monday all its bookings of the calendar week of `target_date` (default: this week), past ones included."""
+    if (await get_week_settings(session))["mode"] == "monday":
+        monday = week_start(target_date or now.date())
+        stmt = select(Booking).where(
+            Booking.band_id == band_id,
+            Booking.status == BookingStatus.CONFIRMED.value,
+            Booking.booking_date >= monday,
+            Booking.booking_date <= monday + timedelta(days=6),
+        )
+        if exclude_booking_id is not None:
+            stmt = stmt.where(Booking.id != exclude_booking_id)
+        return sum(_duration_minutes(item.start_time, item.end_time) for item in (await session.execute(stmt)).scalars())
     window_end = now + timedelta(days=7)
     stmt = select(Booking).where(
         Booking.band_id == band_id,
@@ -385,7 +476,7 @@ async def get_booking_limit_status(session: AsyncSession, telegram_id: int, band
         raise ForbiddenError("You are not a member of this band")
     now = now_local()
     limit = await get_weekly_booking_limit_minutes(session)
-    used = await get_band_booked_minutes_in_window(session, band_id, now)
+    used = await get_band_booked_minutes_in_window(session, band_id, now, target_date=target_date)
     remaining = max(0, limit - used)
     daily_limit = await get_daily_booking_limit_minutes(session)
     daily_used = await get_band_booked_minutes_on_date(session, band_id, target_date) if target_date is not None else 0
@@ -435,17 +526,25 @@ async def create_booking(
         max_future = await get_max_future_bookings_per_band(session)
         if max_future > 0 and await count_band_future_bookings(session, band_id, now_local()) >= max_future:
             raise ConflictError(f"Too many future bookings: at most {max_future} per band")
-    slots = await list_available_slots(session, booking_date, duration, band_id)
+    # Whether the time is free; the band's limits are checked below, so their own message (or «сверх лимита») applies.
+    slots = await list_available_slots(session, booking_date, duration)
     if not any(slot["start_time"] == start_time and slot["end_time"] == end_time for slot in slots):
-        raise ConflictError("Slot is not available")
+        week = await _outside_horizon(session, booking_date, datetime.combine(booking_date, start_time), now_local())
+        raise ConflictError(week if week == "That week is not open for booking yet" else "Slot is not available")
     over_limit = False
     if band_id is not None:
         now = now_local()
+        band = await session.get(Band, band_id)
         weekly_limit = await get_weekly_booking_limit_minutes(session)
-        used_minutes = await get_band_booked_minutes_in_window(session, band_id, now)
+        used_minutes = await get_band_booked_minutes_in_window(session, band_id, now, target_date=booking_date)
         if used_minutes + duration > weekly_limit:
-            if not await can_exceed_limit(session, user, await session.get(Band, band_id)):
+            if not await can_exceed_limit(session, user, band):
                 raise ConflictError(f"Weekly booking limit exceeded: {weekly_limit / 60:g}h per band")
+            over_limit = True
+        daily_limit = await get_daily_booking_limit_minutes(session)
+        if daily_limit > 0 and await get_band_booked_minutes_on_date(session, band_id, booking_date) + duration > daily_limit:
+            if not await can_exceed_limit(session, user, band):
+                raise ConflictError(f"Daily booking limit exceeded: {daily_limit / 60:g}h per band")
             over_limit = True
     booking = Booking(
         band_id=band_id,
@@ -834,7 +933,7 @@ async def update_booking(
     _ensure_booking_not_past(booking)
     before = snapshot(booking)
     if change_owner and band_id != booking.band_id:
-        await _change_owner(session, user, booking, band_id, start_time or booking.start_time, end_time or booking.end_time)
+        await _change_owner(session, user, booking, band_id, start_time or booking.start_time, end_time or booking.end_time, booking_date or booking.booking_date)
         if band_id is None:
             purpose = "personal"
         elif (purpose or booking.purpose) == "personal":
@@ -853,7 +952,7 @@ async def update_booking(
         if booking.band_id is not None and not privileged:
             new_duration = _duration_minutes(new_start, new_end)
             weekly_limit = await get_weekly_booking_limit_minutes(session)
-            used = await get_band_booked_minutes_in_window(session, booking.band_id, now_local(), booking.id)
+            used = await get_band_booked_minutes_in_window(session, booking.band_id, now_local(), booking.id, target_date=new_date)
             if used + new_duration > weekly_limit:
                 raise ConflictError(f"Weekly booking limit exceeded: {weekly_limit / 60:g}h per band")
             daily_limit = await get_daily_booking_limit_minutes(session)
@@ -892,7 +991,7 @@ async def update_booking(
     return booking
 
 
-async def _change_owner(session: AsyncSession, user, booking: Booking, band_id: int | None, start: time, end: time) -> None:
+async def _change_owner(session: AsyncSession, user, booking: Booking, band_id: int | None, start: time, end: time, day: date) -> None:
     """Move a booking to another band or make it a personal rehearsal; the new band's weekly limit must cover it."""
     if booking.purpose == "staff":
         raise ConflictError("This booking cannot be moved")
@@ -909,7 +1008,7 @@ async def _change_owner(session: AsyncSession, user, booking: Booking, band_id: 
     if member is None and not await has_permission(session, user, "bookings.manage", band.group_id):
         raise ForbiddenError("You are not a member of this band")
     limit = await get_weekly_booking_limit_minutes(session)
-    used = await get_band_booked_minutes_in_window(session, band_id, now_local(), booking.id)
+    used = await get_band_booked_minutes_in_window(session, band_id, now_local(), booking.id, target_date=day)
     if used + _duration_minutes(start, end) > limit and not await can_exceed_limit(session, user, band):
         raise ConflictError(f"Weekly booking limit exceeded: {limit / 60:g}h per band")
     booking.band_id = band_id
@@ -938,7 +1037,7 @@ async def owner_options(session: AsyncSession, user, booking_id: int) -> list[di
             "id": band.id,
             "label": band.name,
             "limit_minutes": limit,
-            "used_minutes": await get_band_booked_minutes_in_window(session, band.id, now, booking.id),
+            "used_minutes": await get_band_booked_minutes_in_window(session, band.id, now, booking.id, target_date=booking.booking_date),
         }
         for band in bands.values()
     ]
@@ -993,9 +1092,11 @@ async def list_my_booking_rows(session: AsyncSession, telegram_id: int) -> list[
 
 
 async def list_schedule(session: AsyncSession, viewer=None) -> list[dict]:
-    """Confirmed bookings of the next 7 days; with a `viewer` each row also says whether they may change it."""
+    """Confirmed bookings still to come within the schedule's days (`schedule_horizon`); with a `viewer` each row
+    also says whether they may change it."""
     now = now_local()
-    window_end = now + timedelta(days=7)
+    horizon = await schedule_horizon(session, now)
+    window_end = datetime.combine(horizon.last_day, time(23, 59)) if horizon.mode == "monday" else now + timedelta(days=7)
     result = await session.execute(
         select(Booking)
         .where(
@@ -1034,8 +1135,7 @@ async def list_schedule(session: AsyncSession, viewer=None) -> list[dict]:
 
 
 async def list_day_closures(session: AsyncSession) -> list[dict]:
-    now = now_local()
-    days = [now.date() + timedelta(days=offset) for offset in range(7)]
+    days = (await schedule_horizon(session)).days
     result = await session.execute(select(AvailableDay).where(AvailableDay.is_enabled.is_(False)))
     closed_by_weekday = {item.day_of_week: item for item in result.scalars()}
     rows = []

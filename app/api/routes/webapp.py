@@ -85,7 +85,8 @@ async def schedule(
     session: AsyncSession = Depends(get_session),
     viewer: User | None = Depends(optional_webapp_user),
 ) -> dict:
-    """The sliding 7-day window. The club clock (not the browser's) decides what "today" is."""
+    """The schedule's days: today and 6 more, or the calendar week from Monday (club setting `schedule_week_mode`).
+    The club clock (not the browser's) decides what "today" is."""
     now = now_local()
     rows = await booking_service.list_schedule(session, viewer)
     closures = await booking_service.list_day_closures(session)
@@ -109,7 +110,8 @@ async def schedule(
         }
         for item in rows
     ]
-    days = [now.date() + timedelta(days=offset) for offset in range(booking_service.SCHEDULE_DAYS)]
+    horizon = await booking_service.schedule_horizon(session, now)
+    days = horizon.days
     overrides = await booking_service.list_date_hours(session, days[0], days[-1])
     date_hours = {}
     for day, override in overrides.items():
@@ -120,6 +122,8 @@ async def schedule(
         "now": now.isoformat(timespec="minutes"),
         "today": now.date().isoformat(),
         "days": [{"date": day.isoformat(), "weekday": day.weekday()} for day in days],
+        "week_mode": horizon.mode,
+        "next_week_opens_at": horizon.next_week_opens_at.isoformat(timespec="minutes") if horizon.next_week_opens_at else None,
         "slot_minutes": SLOT_MINUTES,
         "window_start_minutes": window_start,
         "window_end_minutes": window_end,

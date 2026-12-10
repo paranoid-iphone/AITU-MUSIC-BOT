@@ -478,15 +478,27 @@ async function renderSchedule(screen, token) {
   const previous = screen.querySelector(".grid-wrap");
   const wrap = el("div", { className: "grid-wrap" }, [table]);
   const hintKey = bookable ? "webapp.select.hint" : "webapp.select.hint_readonly";
-  const hint = el("div", { className: "notice hint", text: t(hintKey) });
+  const opens = data.next_week_opens_at;
+  const hint = el("div", { className: "notice hint" }, [
+    t(hintKey),
+    opens ? el("div", { className: "next-week", text: tx("Следующая неделя откроется {0} в {1}.", `${weekdayLabel(opens.slice(0, 10))} ${shortDate(opens.slice(0, 10))}`, opens.slice(11, 16)) }) : null,
+  ]);
   screen.replaceChildren(...[...noticeCards(notices), pendingCard(), dressBanner(dressDay), myStrip(data), hint, scheduleLegend(data), wrap].filter(Boolean));
   if (previous) {
     wrap.scrollLeft = previous.scrollLeft;
     wrap.scrollTop = previous.scrollTop;
+  } else if (data.week_mode === "monday") {
+    // weeks from Monday: start at today's column, the days before it are over
+    const today = table.querySelector("th.today");
+    const timeColumn = table.querySelector("th");
+    if (today && timeColumn && today !== timeColumn) {
+      const left = today.getBoundingClientRect().left - timeColumn.getBoundingClientRect().right;
+      wrap.scrollLeft = Math.max(0, left);
+    }
   }
   applySelection();
   document.getElementById("meta").textContent =
-    `${t("webapp.schedule.subtitle")} · ${t("webapp.updated")} ${data.now.slice(11, 16)}`;
+    `${data.week_mode === "monday" ? tx("Расписание на неделю") : t("webapp.schedule.subtitle")} · ${t("webapp.updated")} ${data.now.slice(11, 16)}`;
 }
 
 function bookingBlock(item) {
@@ -1835,6 +1847,43 @@ function openPersonalConfirm(enabled) {
   });
 }
 
+// "Opens on …": the day the next week of the schedule becomes visible and bookable (weeks from Monday).
+const OPEN_DAYS = [N_("в понедельник"), N_("во вторник"), N_("в среду"), N_("в четверг"), N_("в пятницу"), N_("в субботу"), N_("в воскресенье")];
+
+function weekSummary(week) {
+  return week.mode === "monday"
+    ? tx("С понедельника по воскресенье · следующая неделя открывается {0} в {1}", tx(OPEN_DAYS[week.open_day]), week.open_time)
+    : tx("Сегодня и 6 дней вперёд");
+}
+
+function openWeekForm(week) {
+  const mode = el("select", { id: "settings-week-mode" }, [
+    el("option", { value: "rolling", text: tx("Сегодня и 6 дней вперёд") }),
+    el("option", { value: "monday", text: tx("С понедельника по воскресенье") }),
+  ]);
+  mode.value = week.mode;
+  const day = el("select", { id: "settings-week-day" }, OPEN_DAYS.map((text, index) => el("option", { value: String(index), text: tx(text) })));
+  day.value = String(week.open_day);
+  const time = inputField(tx("Во сколько"), "settings-week-time", { type: "time", step: "1800" }, week.open_time);
+  const dayField = { input: day, field: el("label", {}, [tx("Следующая неделя открывается"), day]) };
+  const hint = el("div", { className: "meta" });
+  const sync = () => {
+    const monday = mode.value === "monday";
+    dayField.field.style.display = time.field.style.display = monday ? "" : "none";
+    time.input.required = monday;
+    hint.textContent = monday
+      ? tx("В сетке — пн–вс текущей недели. Следующая неделя появится и откроется для записи в выбранный день. Лимит коллектива считается по календарной неделе.")
+      : tx("В сетке — сегодня и 6 дней вперёд, записаться можно на 7 дней вперёд. Лимит коллектива считается за эти 7 дней.");
+  };
+  mode.addEventListener("change", sync);
+  sync();
+  openSettingsForm(
+    tx("Неделя в расписании"),
+    [{ input: mode, field: el("label", {}, [tx("Расписание начинается"), mode]) }, { field: hint }, dayField, time],
+    ([value, , openDay, openTime]) => putSettings("week", { mode: value, open_day: Number(openDay), open_time: openTime || "18:00" }),
+  );
+}
+
 const REGISTRATION_MODES = ["chat", "mini_app", "off"];
 
 function openRegistrationForm(current) {
@@ -1856,6 +1905,10 @@ function settingsCards(settings) {
   );
   return [
     el("div", { className: "card" }, [el("h2", { text: t("webapp.admin.settings.days") }), ...dayRows]),
+    el("div", { className: "card" }, [
+      el("h2", { text: tx("Неделя в расписании") }),
+      settingsRow(weekSummary(settings.week), "", () => openWeekForm(settings.week)),
+    ]),
     el("div", { className: "card" }, [
       el("h2", { text: t("webapp.admin.settings.window") }),
       settingsRow(`${settings.window.start_time}–${settings.window.end_time}`, "", () => openWindowForm(settings.window)),
@@ -2524,7 +2577,7 @@ function tx(text, ...args) {
   return args.length ? out.replace(/\{(\d+)\}/g, (_, index) => String(args[Number(index)])) : out;
 }
 // Marks a Russian text kept in a constant: it is translated with tx() where it is shown.
-const N_ = (text) => text;
+function N_(text) { return text; } // a declaration, so constants anywhere above can use it
 async function setLanguage(lang) {
   try { localStorage.setItem("aitu-lang", lang); } catch {}
   if (state.me && state.me.registered) {

@@ -191,6 +191,9 @@ class BackendClient:
     async def schedule_day_closures(self) -> list[dict[str, Any]]:
         return await self.request("GET", "/bookings/day-closures")
 
+    async def schedule_horizon(self) -> dict[str, Any]:
+        return await self.request("GET", "/bookings/horizon")
+
     async def registration_notify_mode(self) -> str:
         return (await self.request("GET", "/admin/settings/registration-notify"))["mode"]
 

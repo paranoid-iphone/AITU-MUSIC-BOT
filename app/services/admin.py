@@ -270,7 +270,7 @@ async def update_date_hours(
     await require_permission(session, user, "settings.manage")
     await bookings._lock_bookings(session)
     today = now_local().date()
-    if not today <= day < today + timedelta(days=bookings.SCHEDULE_DAYS):
+    if not today <= day <= (await bookings.schedule_horizon(session)).last_day:
         raise ConflictError("Choose a date shown in the seven-day schedule")
 
     key = f"{bookings.DATE_HOURS_PREFIX}{day}"
@@ -389,6 +389,41 @@ async def update_registration_notify_mode(session: AsyncSession, telegram_id: in
     return mode
 
 
+WEEKDAY_NAMES = ("понедельник", "вторник", "среду", "четверг", "пятницу", "субботу", "воскресенье")
+
+
+def week_payload(week: dict) -> dict:
+    return {"mode": week["mode"], "open_day": week["open_day"], "open_time": week["open_time"].strftime("%H:%M")}
+
+
+async def update_week_settings(session: AsyncSession, telegram_id: int, mode: str, open_day: int, open_time: time) -> dict:
+    """Rolling week or weeks from Monday (see `bookings.Horizon`); the schedule image and the grid change at once."""
+    from app.services.audit import log_action
+
+    user = await get_user_by_telegram_id(session, telegram_id)
+    if user is None:
+        raise NotFoundError("User not found")
+    await require_permission(session, user, "settings.manage")
+    if mode not in bookings.WEEK_MODES or not 0 <= open_day <= 6:
+        raise ConflictError("Choose a rolling week or a week from Monday")
+    values = {bookings.WEEK_MODE_KEY: mode, bookings.NEXT_WEEK_DAY_KEY: str(open_day), bookings.NEXT_WEEK_TIME_KEY: open_time.strftime("%H:%M")}
+    for key, value in values.items():
+        setting = await session.get(ClubSetting, key)
+        if setting is None:
+            session.add(ClubSetting(key=key, value=value))
+        else:
+            setting.value = value
+    description = (
+        f"Неделя в расписании: с понедельника, следующая открывается в {WEEKDAY_NAMES[open_day]} в {open_time.strftime('%H:%M')}"
+        if mode == "monday"
+        else "Неделя в расписании: сегодня и 6 дней вперёд"
+    )
+    await log_action(session, user.id, "settings.week.update", "club_setting", bookings.WEEK_MODE_KEY, description)
+    queue_schedule_changed(session)
+    await commit_and_publish(session)
+    return week_payload(await bookings.get_week_settings(session))
+
+
 async def get_settings(session: AsyncSession, telegram_id: int) -> dict:
     """Everything the Mini App settings tab shows, in one read."""
     user = await get_user_by_telegram_id(session, telegram_id)
@@ -410,12 +445,12 @@ async def get_settings(session: AsyncSession, telegram_id: int) -> dict:
     future = await get_max_future_bookings(session, telegram_id)
     personal = await get_personal_bookings_enabled(session)
     today = now_local().date()
-    last = today + timedelta(days=bookings.SCHEDULE_DAYS - 1)
+    horizon = await bookings.schedule_horizon(session)
+    last = horizon.last_day
     overrides = await bookings.list_date_hours(session, today, last)
     default = (window["start_minutes"], window["end_minutes"])
     date_hours = []
-    for offset in range(bookings.SCHEDULE_DAYS):
-        day = today + timedelta(days=offset)
+    for day in (item for item in horizon.days if item >= today):
         start, end = bookings.effective_booking_window(default, overrides.get(day))
         date_hours.append({
             "date": day,
@@ -433,4 +468,5 @@ async def get_settings(session: AsyncSession, telegram_id: int) -> dict:
         "max_future_bookings": future["max_future_bookings_per_band"],
         "personal_enabled": personal["personal_bookings_enabled"],
         "registration_notify": await get_registration_notify_mode(session),
+        "week": week_payload(await bookings.get_week_settings(session)),
     }
