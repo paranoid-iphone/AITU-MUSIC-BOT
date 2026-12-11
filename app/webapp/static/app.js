@@ -519,7 +519,7 @@ function bookingBlock(item) {
 }
 
 /* ---------- where the grid starts: each person's own choice ---------- */
-// "today": today and the next 6 days; "monday": from this week's Monday, the days already over shown greyed.
+// "today": today and the next 13 days; "monday": from this week's Monday, the days already over shown greyed.
 // Only the view changes: what can be booked is the same two weeks ahead. Kept in Telegram's CloudStorage (the person's
 // other devices see it too), with localStorage as the fallback outside Telegram.
 const GRID_START_KEY = "grid_start";
