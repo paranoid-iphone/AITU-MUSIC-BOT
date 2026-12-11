@@ -19,6 +19,7 @@ from app.db.models import BandMember, Group, User, UserStatus
 from app.db.session import get_session
 from app.schemas.webapp_admin import (
     WebAppDayUpdate,
+    WebAppDateStatesUpdate,
     WebAppLimitsUpdate,
     WebAppModerate,
     WebAppPersonalUpdate,
@@ -295,6 +296,14 @@ async def set_limits(
     )
     settings = await admin_service.get_settings(session, admin.telegram_id)
     return {key: settings[key] for key in ("weekly_hours", "daily_hours", "max_future_bookings")}
+
+
+@router.put("/settings/dates")
+async def set_date_states(
+    payload: WebAppDateStatesUpdate, admin: User = Depends(settings_writer), session: AsyncSession = Depends(get_session)
+) -> dict:
+    """Open dates beyond the week for booking, close dates the room is taken, or reset them («Даты записи»)."""
+    return await admin_service.update_date_states(session, admin.telegram_id, payload.first, payload.last, payload.state, payload.reason)
 
 
 @router.put("/settings/personal")

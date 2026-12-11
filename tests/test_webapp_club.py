@@ -305,3 +305,45 @@ async def test_reminder_choices_are_saved_from_the_profile(client, session, make
     assert user_service.reminder_offsets(await user_by_tid(session, user.telegram_id)) == ["evening", "60"]
     bad = await client.put("/webapp/api/me/notifications", json={**body, "reminder_offsets": ["5"]}, headers=tg(user.telegram_id))
     assert bad.status_code == 422
+
+
+async def test_an_approved_account_without_a_profile_fills_it_in_instead_of_looping(client, session, make_user, make_band, published):
+    """/me sent them to the registration form while /register answered "already registered" (an initial admin who only
+    pressed /start, or an account from before the app asked for the study group)."""
+    leader = await make_user(first_name="Аружан")
+    band = await make_band(leader, "Синий аккорд")
+    old = await make_user(first_name=None, last_name=None)
+    old.study_group = None
+    await session.commit()
+    tid, band_id = old.telegram_id, band.id
+    assert (await client.get("/webapp/api/me", headers=tg(tid))).json()["registered"] is False
+
+    published.clear()
+    body = {**FORM, "band_code": band.invite_code, "instrument_role": "бас"}
+    response = await client.post("/webapp/api/register", json=body, headers=fresh(tid))
+    assert response.status_code == 200, response.text
+    assert response.json() == {"status": "approved", "joined": "Синий аккорд"}
+    user = await user_by_tid(session, tid)
+    assert (user.first_name, user.last_name, user.study_group, user.status) == ("Иван", "Петров", "SE-2405", "approved")
+    member = await session.scalar(select(models.BandMember).where(models.BandMember.user_id == user.id))
+    assert (member.band_id, member.instrument_role) == (band_id, "бас")
+    assert not any(event["type"] == "registration" for event in published)  # nothing for the moderators
+    me = (await client.get("/webapp/api/me", headers=tg(tid))).json()
+    assert me["registered"] is True and me["status"] == "approved"
+
+    again = await client.post("/webapp/api/register", json=FORM, headers=fresh(tid))
+    assert again.status_code == 409 and again.json()["code"] == "already_registered"
+
+
+async def test_an_initial_admin_who_only_pressed_start_registers_in_the_app(client, session, monkeypatch):
+    from app.core.config import settings
+
+    monkeypatch.setattr(type(settings), "initial_admin_ids", property(lambda self: {555090}))
+    await user_service.upsert_telegram_user(session, 555090, "boss", "Boss")  # the bot's /start
+    await session.commit()
+    assert (await client.get("/webapp/api/me", headers=tg(555090))).json()["registered"] is False
+    response = await client.post("/webapp/api/register", json=FORM, headers=fresh(555090))
+    assert response.status_code == 200, response.text
+    assert response.json() == {"status": "approved", "joined": None}
+    me = (await client.get("/webapp/api/me", headers=tg(555090))).json()
+    assert (me["registered"], me["first_name"], me["is_admin"]) == (True, "Иван", True)

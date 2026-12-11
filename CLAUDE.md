@@ -83,11 +83,23 @@ Two processes share one codebase and talk over HTTP + Redis:
 
 ### Booking model and weekly planning
 
-The default model is a sliding 7-day window (`WEEKLY_PLANNING_ENABLED=false`, the default); the bot hides the planning
+The default model is a sliding two-week window (`bookings.BOOKING_DAYS = 14`, `WEEKLY_PLANNING_ENABLED=false`, the default;
+the bot's schedule picture still shows 7 days, `SCHEDULE_DAYS`); the bot hides the planning
 buttons and `plan:*` entry points then (`settings.weekly_planning_enabled` is read by the bot process too). The optional
 `club_settings` key `max_future_bookings_per_band` (0 = off) caps a band's not-yet-started bookings in `create_booking`.
+Where the Mini App's grid starts is each person's own choice, not a rule: the switch «С сегодня / С понедельника» above the
+grid (kept in Telegram `CloudStorage`, key `grid_start`, localStorage outside Telegram) asks `/webapp/api/schedule?from=monday`,
+which adds this week's days already over with their rehearsals (`list_schedule(since=)`, rows `past`, never `can_manage`).
+What can be booked stays the same either way.
+Admins widen or narrow the window by date (Settings → «Даты записи», `PUT /webapp/api/admin/settings/dates` →
+`admin.update_date_states`): `club_settings` rows `booking_day:<date>` = `open` (bookable beyond the two weeks, even on a weekday
+closed in the settings) or `closed:<reason>` (nobody books it; shown like a closed weekday, bookings made before stay and the
+answer counts them). `bookings.open_days()` is what the grid shows (the 14 days, then the opened dates, up to `MAX_DAYS_AHEAD`);
+`_ensure_booking_range_valid` / `list_available_slots` / `list_day_closures` read the marks. Because dates can open weeks ahead,
+a band's weekly limit counts the **calendar week** (Mon–Sun) of the booking's date, played rehearsals included
+(`get_band_booked_minutes_in_window(..., target_date=)`): pass the date whenever there is one.
 Users with `notifications_enabled=False` are skipped when queuing notifications (history is still written).
-"Repeat next week": the slot a week after a booking only enters the sliding window once that booking has started, so an
+"Repeat next week" (from when the window was 7 days; the slot a week later is bookable at once now, the offer still helps): an
 APScheduler interval job (`run_repeat_offers`, every 5 min, always on) calls `services/repeat_offers.offer_repeats`: for bookings
 that started in the last 2 h with a free slot +7 days it sets `bookings.repeat_offered_at` and queues a `repeat_offer` outbox event
 (text + button). The bot sends it with a `repeat:<booking_id>` button; `handlers_repeat.py` calls `POST /bookings/{id}/repeat`

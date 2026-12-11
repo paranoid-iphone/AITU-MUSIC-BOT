@@ -71,7 +71,7 @@ async def test_schedule_reports_club_today_and_grid_bounds(client, session, free
     payload = (await client.get("/webapp/api/schedule")).json()
     assert payload["today"] == "2026-10-14"
     assert [day["date"] for day in payload["days"]][:2] == ["2026-10-14", "2026-10-15"]
-    assert len(payload["days"]) == 7
+    assert len(payload["days"]) == 14  # booking is open two weeks ahead
     assert payload["days"][0]["weekday"] == 2  # Wednesday, Monday = 0
     assert (payload["slot_minutes"], payload["window_start_minutes"], payload["window_end_minutes"]) == (30, 480, 1260)
 
@@ -220,7 +220,7 @@ def booking_body(band_id, day="2026-10-15", start="10:00", end="11:00", **extra)
 async def test_schedule_lists_free_half_hour_cells_and_skips_taken_and_past_ones(client, session, make_user, make_band, freeze_now):
     await booked_schedule(session, make_user, make_band, freeze_now)  # today 15:00-16:00 is taken, "now" is 12:00
     free = (await client.get("/webapp/api/schedule")).json()["free_slots"]
-    assert set(free) == {f"2026-10-{day}" for day in range(14, 21)}
+    assert set(free) == {f"2026-10-{day}" for day in range(14, 28)}
     today = free["2026-10-14"]
     assert "12:00" not in today and "12:30" in today  # the past is not bookable
     assert "15:00" not in today and "15:30" not in today  # the booked hour

@@ -31,7 +31,7 @@ async def test_date_hours_permission_isolation_and_restore(client, make_user, ro
     assert settings["window"] == {"start_time": "08:00", "end_time": "21:00"}
     schedule = (await client.get(f"{API}/schedule")).json()
     assert schedule["date_hours"] == {str(SATURDAY): {"start_minutes": 540, "end_minutes": 1080}}
-    assert len(schedule["days"]) == 7
+    assert len(schedule["days"]) == 14  # booking is open two weeks ahead
     assert schedule["slot_minutes"] == 30
     assert schedule["bookings"] == []
     slots = schedule["free_slots"][str(SATURDAY)]
@@ -57,7 +57,7 @@ async def test_date_hours_permission_isolation_and_restore(client, make_user, ro
 
 @pytest.mark.parametrize(("day", "hours", "code"), [
     ("2026-10-13", SHORTENED, "date_hours_horizon"),
-    ("2026-10-21", SHORTENED, "date_hours_horizon"),
+    ("2026-10-28", SHORTENED, "date_hours_horizon"),
     (str(SATURDAY), {**SHORTENED, "end_time": "18:15"}, "hours_grid"),
     (str(SATURDAY), {**SHORTENED, "end_time": "18:00:01"}, "hours_grid"),
     (str(SATURDAY), {**SHORTENED, "end_time": "21:30"}, "date_hours_bounds"),

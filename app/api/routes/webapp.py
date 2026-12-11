@@ -84,11 +84,18 @@ def _contacts(item: dict, visible: bool = True) -> dict:
 async def schedule(
     session: AsyncSession = Depends(get_session),
     viewer: User | None = Depends(optional_webapp_user),
+    start: str = Query(default="today", alias="from", pattern="^(today|monday)$"),
 ) -> dict:
-    """The sliding 7-day window. The club clock (not the browser's) decides what "today" is."""
+    """The sliding 7-day window plus the later dates the admins opened. The club clock (not the browser's) decides what "today" is.
+
+    `from=monday` is a person's own view of the same window: the grid starts on this week's Monday, so the days already
+    over show what was played (rows marked `past`); what can be booked does not change."""
     now = now_local()
-    rows = await booking_service.list_schedule(session, viewer)
-    closures = await booking_service.list_day_closures(session)
+    first_day = now.date() - timedelta(days=now.weekday()) if start == "monday" else now.date()
+    days = [first_day + timedelta(days=offset) for offset in range((now.date() - first_day).days)]
+    days += await booking_service.open_days(session, now)  # the next 7 days and the later dates the admins opened
+    rows = await booking_service.list_schedule(session, viewer, since=first_day if start == "monday" else None)
+    closures = await booking_service.list_day_closures(session, days)
     window_start, window_end = await booking_service.get_booking_window_minutes(session)
     contacts_visible = viewer is not None  # contact details are for approved members opening the app from Telegram
     own_ids = (
@@ -109,7 +116,6 @@ async def schedule(
         }
         for item in rows
     ]
-    days = [now.date() + timedelta(days=offset) for offset in range(booking_service.SCHEDULE_DAYS)]
     overrides = await booking_service.list_date_hours(session, days[0], days[-1])
     date_hours = {}
     for day, override in overrides.items():
@@ -119,6 +125,7 @@ async def schedule(
         "date_hours": date_hours,
         "now": now.isoformat(timespec="minutes"),
         "today": now.date().isoformat(),
+        "view": start,
         "days": [{"date": day.isoformat(), "weekday": day.weekday()} for day in days],
         "slot_minutes": SLOT_MINUTES,
         "window_start_minutes": window_start,

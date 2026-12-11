@@ -1,14 +1,17 @@
 # AITU Music Club Bot
 
 Telegram bot + FastAPI backend that plans a **shared rehearsal room** for several club groups (music, dance,
-cheerleading). Members book rehearsals in a Telegram Mini App on a sliding 7-day window; on top of that there are DSVR
+cheerleading). Members book rehearsals in a Telegram Mini App on a sliding two-week window; on top of that there are DSVR
 priority, a waiting list, "ask to move" requests, schedule history and a Google Sheets backup. An optional weekly planning
 mode (requests with priorities and an automatic Sunday allocation) can replace the sliding window.
 
 ## How booking works
 
-By default (`WEEKLY_PLANNING_ENABLED=false`) the room uses a **sliding 7-day window**: at any moment a band can book any
-free 30-minute-step slot that starts within the next 7 days, first come first served. Everyone sees who booked each slot
+By default (`WEEKLY_PLANNING_ENABLED=false`) the room uses a **sliding two-week window**: at any moment a band can book any
+free 30-minute-step slot that starts within the next 14 days, first come first served. Each member picks how their own grid starts, from today or from this week's Monday (the days already over show what
+was played); the switch is above the grid and only changes the view. Admins can open later dates for booking or close dates
+when the room is taken (*Админ → Настройки → «Даты записи»*); a band's weekly limit counts the calendar week (Monday to
+Sunday) of the date being booked. Everyone sees who booked each slot
 and who is responsible for that band, so people can agree among themselves. Admins can cap how much one band takes:
 the Mini App's *Админ → Настройки* tab has the weekly and daily limits and **«Макс. броней на номер»** (how many
 not-yet-started bookings a band may hold at once; 0 = no cap). Users who switched notifications off in their profile get no bot messages
@@ -238,7 +241,7 @@ Everything is read from `.env` (see `.env.example`); `app/core/config.py` has th
 | `REGISTRATION_RETRY_HOURS` | `24` | cooldown before a rejected registration may be resubmitted (shown in club time) |
 | `DEFAULT_LANGUAGE` | `ru` | language of users who have not chosen one (`ru`, `en`, `kz`) |
 | `TIMEZONE` | `Asia/Almaty` | club clock used for bookings, deadlines and the Sunday job |
-| `WEEKLY_PLANNING_ENABLED`, `ALLOCATION_TIME` | `false`, `18:00` | weekly planning switch (`false` = sliding 7-day window); Sunday allocation time `HH:MM` |
+| `WEEKLY_PLANNING_ENABLED`, `ALLOCATION_TIME` | `false`, `18:00` | weekly planning switch (`false` = sliding two-week window); Sunday allocation time `HH:MM` |
 | `GOOGLE_SHEETS_ID`, `GOOGLE_SERVICE_ACCOUNT_FILE` | – | enable the Sheets backup (both needed) |
 | `BACKUP_INTERVAL_HOURS`, `BACKUP_KEEP_DAYS` | `24`, `14` | the `backup` compose service (read by `ops/pg_backup.sh`, not by the app) |
 | `LOG_LEVEL`, `SQL_ECHO` | `INFO`, `false` | log level of backend and bot; log every SQL statement |

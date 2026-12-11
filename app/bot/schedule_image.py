@@ -121,6 +121,15 @@ def _slot_y(minutes: int, grid_top: int) -> int:
     return grid_top + ((minutes - START_HOUR * 60) * ROW_H) // 30
 
 
+def _hatch(draw: ImageDraw.ImageDraw, box: tuple[int, int, int, int], step: int, color: str) -> None:
+    """Diagonal lines (rising to the right) cut to the box, so they never cross the header or the frame."""
+    x1, y1, x2, y2 = box
+    for c in range(x1 + y1, x2 + y2 + 1, step):  # each line is x + y = c
+        start, end = max(x1, c - y2), min(x2, c - y1)
+        if start < end:
+            draw.line((start, c - start, end, c - end), fill=color, width=1)
+
+
 def _draw_today_past(draw: ImageDraw.ImageDraw, day_idx: int, col_w: int, grid_top: int, grid_h: int, now: datetime) -> None:
     current_minutes = now.hour * 60 + now.minute
     start_minutes = START_HOUR * 60
@@ -135,8 +144,7 @@ def _draw_today_past(draw: ImageDraw.ImageDraw, day_idx: int, col_w: int, grid_t
     y1 = grid_top + 1
     y2 = min(grid_top + grid_h - 1, _slot_y(cutoff, grid_top))
     draw.rectangle((x1, y1, x2, y2), fill=PAST)
-    for y in range(y1 - col_w, y2, 18):
-        draw.line((x1, y + col_w, x2, y), fill=PAST_LINE, width=1)
+    _hatch(draw, (x1, y1, x2, y2), 18, PAST_LINE)
     if y2 - y1 > 38:
         draw.text((x1 + 18, y1 + 16), "уже прошло", fill=PAST_TEXT, font=FONT_SMALL)
 
@@ -147,8 +155,7 @@ def _draw_closed_day(draw: ImageDraw.ImageDraw, day_idx: int, col_w: int, grid_t
     y1 = grid_top + 1
     y2 = grid_top + grid_h - 1
     draw.rectangle((x1, y1, x2, y2), fill=CLOSED)
-    for y in range(y1 - col_w, y2, 20):
-        draw.line((x1, y + col_w, x2, y), fill=CLOSED_LINE, width=1)
+    _hatch(draw, (x1, y1, x2, y2), 20, CLOSED_LINE)
     y = y1 + 16
     draw.text((x1 + 18, y), "день закрыт", fill=CLOSED_TEXT, font=FONT_CARD_BAND)
     y += 22

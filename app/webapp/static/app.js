@@ -369,7 +369,10 @@ function renderSelectionBar() {
 }
 
 async function renderSchedule(screen, token) {
-  const [data, { notices }, dressDay] = await Promise.all([api("/schedule"), api("/notices"), api("/concerts/today-dress")]);
+  const view = await gridStart();
+  const [data, { notices }, dressDay] = await Promise.all([
+    api(view === "monday" ? "/schedule?from=monday" : "/schedule"), api("/notices"), api("/concerts/today-dress"),
+  ]);
   if (token !== state.renderToken) return;
   state.data = data;
   state.free = new Map(Object.entries(data.free_slots).map(([date, times]) => [date, new Set(times)]));
@@ -463,6 +466,7 @@ async function renderSchedule(screen, token) {
         cell.append(el("span", { className: "empty" })); // an empty cell is free time: no word in it
         if (!isFree) { cell.classList.add("off"); cell.dataset.off = upcoming(day.date, minute) ? "closed" : "past"; }
       }
+      if (afterGap(day, data)) cell.classList.add("after-gap");
       row.append(cell);
     }
     rows.push(row);
@@ -479,14 +483,15 @@ async function renderSchedule(screen, token) {
   const wrap = el("div", { className: "grid-wrap" }, [table]);
   const hintKey = bookable ? "webapp.select.hint" : "webapp.select.hint_readonly";
   const hint = el("div", { className: "notice hint", text: t(hintKey) });
-  screen.replaceChildren(...[...noticeCards(notices), pendingCard(), dressBanner(dressDay), myStrip(data), hint, scheduleLegend(data), wrap].filter(Boolean));
-  if (previous) {
+  screen.replaceChildren(...[...noticeCards(notices), pendingCard(), dressBanner(dressDay), myStrip(data), hint, scheduleLegend(data), gridStartSwitch(view), wrap].filter(Boolean));
+  if (previous && !state.gridScrollReset) {
     wrap.scrollLeft = previous.scrollLeft;
     wrap.scrollTop = previous.scrollTop;
   }
+  state.gridScrollReset = false;
   applySelection();
   document.getElementById("meta").textContent =
-    `${t("webapp.schedule.subtitle")} · ${t("webapp.updated")} ${data.now.slice(11, 16)}`;
+    `${opensLater(data) ? tx("Запись открыта до {0}", shortDate(data.days[data.days.length - 1].date)) : t("webapp.schedule.subtitle")} · ${t("webapp.updated")} ${data.now.slice(11, 16)}`;
 }
 
 function bookingBlock(item) {
@@ -503,8 +508,59 @@ function bookingBlock(item) {
   ]);
   block.dataset.id = String(item.id);
   if (item.is_mine) block.classList.add("mine");
+  if (item.past) { // the "from Monday" view: a rehearsal already played, shown for the record only
+    block.classList.add("past");
+    block.removeAttribute("role");
+    block.removeAttribute("tabindex");
+    return block;
+  }
   block.addEventListener("click", () => openBookingCard(item));
   return block;
+}
+
+/* ---------- where the grid starts: each person's own choice ---------- */
+// "today": today and the next 13 days; "monday": from this week's Monday, the days already over shown greyed.
+// Only the view changes: what can be booked is the same two weeks ahead. Kept in Telegram's CloudStorage (the person's
+// other devices see it too), with localStorage as the fallback outside Telegram.
+const GRID_START_KEY = "grid_start";
+const GRID_STARTS = [["today", N_("С сегодня")], ["monday", N_("С понедельника")]];
+const validGridStart = (value) => (value === "monday" || value === "today" ? value : null);
+function cloudStorage() {
+  return tg && tg.CloudStorage && (!tg.isVersionAtLeast || tg.isVersionAtLeast("6.9")) ? tg.CloudStorage : null;
+}
+async function gridStart() {
+  if (state.gridStart) return state.gridStart;
+  let stored = null;
+  try { stored = validGridStart(localStorage.getItem(`aitu-${GRID_START_KEY}`)); } catch {}
+  const cloud = cloudStorage();
+  if (cloud) {
+    const fromCloud = await new Promise((resolve) => {
+      const timer = setTimeout(() => resolve(null), 800); // never hold the schedule up for it
+      try {
+        cloud.getItem(GRID_START_KEY, (error, value) => { clearTimeout(timer); resolve(error ? null : validGridStart(value)); });
+      } catch { clearTimeout(timer); resolve(null); }
+    });
+    stored = fromCloud || stored;
+  }
+  state.gridStart = stored || "today";
+  return state.gridStart;
+}
+function setGridStart(value) {
+  if (state.gridStart === value) return;
+  state.gridStart = value;
+  state.gridScrollReset = true; // the other view has other columns: start from its first day
+  try { localStorage.setItem(`aitu-${GRID_START_KEY}`, value); } catch {}
+  const cloud = cloudStorage();
+  if (cloud) { try { cloud.setItem(GRID_START_KEY, value); } catch {} }
+  render();
+}
+function gridStartSwitch(current) {
+  return el("div", { className: "segments grid-start", role: "group", "aria-label": tx("Начало таблицы") }, GRID_STARTS.map(([value, label]) => {
+    const node = el("button", { type: "button", className: `segment${value === current ? " active" : ""}`, text: tx(label) });
+    node.setAttribute("aria-pressed", String(value === current));
+    node.addEventListener("click", () => setGridStart(value));
+    return node;
+  }));
 }
 
 // DSVR / admin: may take the room for the club ("Для кого" → the club) — /priority.
@@ -1835,6 +1891,48 @@ function openPersonalConfirm(enabled) {
   });
 }
 
+/* ---------- «Даты записи»: dates opened beyond the week or closed because the room is taken ---------- */
+const DATE_STATES = [["open", N_("Открыть для записи")], ["closed", N_("Закрыть — кабинет занят")], ["default", N_("Как обычно")]];
+
+function dateSpan(item) {
+  return item.from === item.to ? `${weekdayLabel(item.from)} ${shortDate(item.from)}` : `${shortDate(item.from)} – ${shortDate(item.to)}`;
+}
+
+function dateStatesCard(settings) {
+  const rows = settings.date_states.map((item) => settingsRow(
+    dateSpan(item),
+    item.state === "open" ? tx("открыто для записи") : [tx("закрыто"), item.reason].filter(Boolean).join(": "),
+    () => openDateStatesForm(item),
+  ));
+  const add = button(tx("Открыть или закрыть даты"), () => openDateStatesForm(null), "btn secondary");
+  return el("div", { className: "card" }, [
+    el("h2", { text: tx("Даты записи") }),
+    el("div", { className: "meta", text: tx("Обычно запись открыта на 2 недели вперёд. Здесь можно открыть даты дальше или закрыть дни, когда кабинет занят.") }),
+    ...rows,
+    el("div", { className: "actions" }, [add]),
+  ]);
+}
+
+function openDateStatesForm(item) {
+  const today = (state.data && state.data.today) || new Date().toISOString().slice(0, 10);
+  const attrs = { type: "date", min: today };
+  const from = inputField(tx("С"), "settings-dates-from", attrs, item ? item.from : "");
+  const to = inputField(tx("По"), "settings-dates-to", attrs, item ? item.to : "");
+  from.required = true;
+  const mode = el("select", { id: "settings-dates-state" }, DATE_STATES.map(([value, label]) => el("option", { value, text: tx(label) })));
+  mode.value = item ? (item.state === "open" ? "open" : "closed") : "open";
+  const modeField = { input: mode, field: el("label", {}, [tx("Что сделать"), mode]) };
+  const reason = inputField(tx("Чем занят кабинет"), "settings-dates-reason", { type: "text", maxlength: "150" }, item && item.reason ? item.reason : "");
+  const sync = () => { reason.field.style.display = mode.value === "closed" ? "" : "none"; };
+  mode.addEventListener("change", sync);
+  sync();
+  from.input.addEventListener("change", () => { if (!to.input.value || to.input.value < from.input.value) to.input.value = from.input.value; });
+  openSettingsForm(tx("Даты записи"), [from, to, modeField, reason], async ([first, last, value, why]) => {
+    const result = await putSettings("dates", { from: first, to: last || first, state: value, reason: value === "closed" ? why || null : null });
+    if (result.bookings_left) setTimeout(() => toast(tx("На этих датах остались брони: {0}. Отмените их, если кабинет правда занят.", result.bookings_left), true), 1600);
+  });
+}
+
 const REGISTRATION_MODES = ["chat", "mini_app", "off"];
 
 function openRegistrationForm(current) {
@@ -1861,6 +1959,7 @@ function settingsCards(settings) {
       settingsRow(`${settings.window.start_time}–${settings.window.end_time}`, "", () => openWindowForm(settings.window)),
       settingsRow(t("webapp.admin.settings.date_hours"), "", () => openDateHoursForm(settings)),
     ]),
+    dateStatesCard(settings),
     el("div", { className: "card" }, [
       el("h2", { text: t("webapp.admin.settings.limits") }),
       settingsRow(t("webapp.admin.settings.weekly"), hoursText(settings.weekly_hours), () => openLimitsForm(settings)),
@@ -2233,13 +2332,29 @@ function input(attrs = {}, value = "") {
 
 /* ---------- schedule: own rehearsals on top, special hours in the header ---------- */
 
+// Whether the admins opened dates beyond the usual two weeks (the subtitle then says until when booking is open).
+function opensLater(data) {
+  const last = new Date(`${data.days[data.days.length - 1].date}T12:00:00`);
+  return (last - new Date(`${data.today}T12:00:00`)) > 13.5 * 86400 * 1000;
+}
+
+// The days after the usual week are only those the admins opened: a column that does not follow the one before it
+// gets a divider, so the skipped dates show.
+function afterGap(day, data) {
+  const index = data.days.indexOf(day);
+  if (index <= 0) return false;
+  const previous = new Date(`${data.days[index - 1].date}T12:00:00`);
+  return (new Date(`${day.date}T12:00:00`) - previous) > 36 * 3600 * 1000;
+}
+
 function dayHeader(day, data) {
   const hours = data.date_hours[day.date];
   const closure = data.day_closures.find((item) => item.date === day.date);
   const admin = can("settings.manage");
   const special = Boolean(hours || closure);
-  const th = el("th", { className: [day.date === data.today ? "today" : "", special ? "special" : ""].filter(Boolean).join(" ") });
+  const th = el("th", { className: [day.date === data.today ? "today" : "", day.date < data.today ? "past" : "", special ? "special" : ""].filter(Boolean).join(" ") });
   th.dataset.date = day.date;
+  if (afterGap(day, data)) th.classList.add("after-gap");
   const name = el("span", { className: "day-name" }, [t(`webapp.weekday.${day.weekday}`), " ", shortDate(day.date)]);
   const chip = closure ? el("span", { className: "hours-chip closed-chip", text: tx("Закрыто") })
     : hours ? el("span", { className: "hours-chip", text: `${minutesToTime(hours.start_minutes)}–${minutesToTime(hours.end_minutes)}` })
@@ -2524,7 +2639,7 @@ function tx(text, ...args) {
   return args.length ? out.replace(/\{(\d+)\}/g, (_, index) => String(args[Number(index)])) : out;
 }
 // Marks a Russian text kept in a constant: it is translated with tx() where it is shown.
-const N_ = (text) => text;
+function N_(text) { return text; } // a declaration, so constants anywhere above can use it
 async function setLanguage(lang) {
   try { localStorage.setItem("aitu-lang", lang); } catch {}
   if (state.me && state.me.registered) {
@@ -3241,21 +3356,31 @@ function openProfileForm(me) {
   const last = input({ type: "text", maxlength: "40", autocomplete: "family-name" }, me.last_name || "");
   const group = input({ type: "text", maxlength: "12" }, me.study_group || "");
   const error = el("div", { className: "form-error" });
+  const save = el("button", { className: "btn", type: "submit", text: tx("Сохранить") });
   const form = el("form", { className: "form" }, [
     el("h2", {}, [tx("Имя и группа")]),
     field(tx("Имя"), first), field(tx("Фамилия"), last), field(tx("Учебная группа"), group),
     error,
-    sheetActions(el("button", { className: "btn", type: "submit", text: tx("Сохранить") }), closeButton(t("webapp.form.cancel"))),
+    sheetActions(save, closeButton(t("webapp.form.cancel"))),
   ]);
   form.addEventListener("submit", async (event) => {
     event.preventDefault();
-    const cap = (value) => value.trim().replace(/^./, (c) => c.toUpperCase());
+    error.textContent = "";
+    const cap = (value) => value.trim().replace(/\s+/g, " ").replace(/^./, (c) => c.toUpperCase());
     const values = [first.value, last.value].map(cap);
     if (values.some((value) => value.length < 2)) { error.textContent = tx("Напишите и имя, и фамилию."); return; }
     if (values.some(looksLikeGroup)) { error.textContent = tx("Похоже на учебную группу — её укажите в поле ниже."); return; }
-    if (!/^[\p{L}'’-]+$/u.test(values.join(""))) { error.textContent = tx("В имени и фамилии — только буквы."); return; }
+    if (!values.every(isNamePart)) { error.textContent = tx("В имени и фамилии — только буквы."); return; }
     if (!group.value.trim()) { error.textContent = tx("Укажите учебную группу."); return; }
-    await api("/me", { method: "PUT", body: { first_name: values[0], last_name: values[1], study_group: group.value.trim().toUpperCase() } });
+    save.disabled = true;
+    try {
+      await api("/me", { method: "PUT", body: { first_name: values[0], last_name: values[1], study_group: group.value.trim().toUpperCase() } });
+    } catch (failure) {
+      save.disabled = false; // it used to fail silently: an expired session (the app open for over an hour) looked like "nothing happens"
+      error.textContent = failure.status === 401 ? t("webapp.error.session") : [tx("Не удалось сохранить"), failureDetail(failure)].filter(Boolean).join(": ");
+      haptic("error");
+      return;
+    }
     state.me = await loadMe();
     closeSheet();
     toast(tx("Профиль обновлён"));
@@ -3265,6 +3390,11 @@ function openProfileForm(me) {
 }
 
 /* ---------- first visit: real name, then a band ---------- */
+
+// A first or last name: letters, with single spaces, hyphens or apostrophes inside ("Анна Мария", "Ким-Ли", "O’Neil").
+function isNamePart(value) {
+  return /^[\p{L}'’-]+( [\p{L}'’-]+)*$/u.test(value);
+}
 
 function looksLikeGroup(value) {
   return /\d/.test(value) || /^[A-ZА-ЯЁ]{2,4}-?$/.test(value.trim());
@@ -3294,11 +3424,11 @@ function renderOnboarding(screen) {
     ]);
     form.addEventListener("submit", (event) => {
       event.preventDefault();
-      const cap = (value) => value.trim().replace(/^./, (c) => c.toUpperCase());
+      const cap = (value) => value.trim().replace(/\s+/g, " ").replace(/^./, (c) => c.toUpperCase());
       const values = [first.value, last.value].map(cap);
       if (values.some((value) => value.length < 2)) { error.textContent = tx("Напишите и имя, и фамилию."); return; }
       if (values.some(looksLikeGroup)) { error.textContent = tx("Похоже на учебную группу. Её укажите в поле «Учебная группа», а здесь — имя и фамилию."); return; }
-      if (!/^[\p{L}'’-]+$/u.test(values.join(""))) { error.textContent = tx("В имени и фамилии — только буквы."); return; }
+      if (!values.every(isNamePart)) { error.textContent = tx("В имени и фамилии — только буквы."); return; }
       if (!group.value.trim()) { error.textContent = tx("Укажите учебную группу."); return; }
       Object.assign(ob, { first: values[0], last: values[1], group: group.value.trim().toUpperCase(), step: 2 });
       render();
@@ -3385,6 +3515,15 @@ function renderOnboarding(screen) {
 function renderWelcome(screen) {
   const ob = state.onboard;
   const go = button(tx("Открыть расписание"), () => { state.onboard = null; render(); });
+  if (state.me.status === "approved") { // already approved, only the profile was missing: nothing to wait for
+    screen.replaceChildren(el("section", { className: "card welcome" }, [
+      el("h2", { className: "ob-title", text: tx("Готово, {0}", state.me.first_name) }),
+      el("p", { className: "ob-lead", text: ob && ob.created ? tx("Коллектив «{0}» создан — пригласите остальных.", ob.joined)
+        : ob && ob.joined ? tx("Вы в коллективе «{0}».", ob.joined) : tx("Профиль заполнен, можно записываться на репетиции.") }),
+      sheetActions(go),
+    ]));
+    return;
+  }
   screen.replaceChildren(el("section", { className: "card welcome" }, [
     el("h2", { className: "ob-title", text: tx("Заявка отправлена, {0}", state.me.first_name) }),
     el("p", { className: "ob-lead pending-lead", text: tx("Админ клуба проверит имя и группу — обычно в течение дня. Когда одобрят, придёт сообщение в Telegram и откроется бронирование. Пока можно осмотреться.") }),
