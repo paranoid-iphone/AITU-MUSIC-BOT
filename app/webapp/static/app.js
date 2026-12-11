@@ -3455,6 +3455,15 @@ function renderOnboarding(screen) {
 function renderWelcome(screen) {
   const ob = state.onboard;
   const go = button(tx("Открыть расписание"), () => { state.onboard = null; render(); });
+  if (state.me.status === "approved") { // already approved, only the profile was missing: nothing to wait for
+    screen.replaceChildren(el("section", { className: "card welcome" }, [
+      el("h2", { className: "ob-title", text: tx("Готово, {0}", state.me.first_name) }),
+      el("p", { className: "ob-lead", text: ob && ob.created ? tx("Коллектив «{0}» создан — пригласите остальных.", ob.joined)
+        : ob && ob.joined ? tx("Вы в коллективе «{0}».", ob.joined) : tx("Профиль заполнен, можно записываться на репетиции.") }),
+      sheetActions(go),
+    ]));
+    return;
+  }
   screen.replaceChildren(el("section", { className: "card welcome" }, [
     el("h2", { className: "ob-title", text: tx("Заявка отправлена, {0}", state.me.first_name) }),
     el("p", { className: "ob-lead pending-lead", text: tx("Админ клуба проверит имя и группу — обычно в течение дня. Когда одобрят, придёт сообщение в Telegram и откроется бронирование. Пока можно осмотреться.") }),

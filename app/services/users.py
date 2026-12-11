@@ -388,7 +388,11 @@ async def register_from_app(
     if user.status == UserStatus.BANNED.value:
         raise ForbiddenError("User is banned")
     if user.status == UserStatus.APPROVED.value:
-        raise ConflictError("You are already registered")
+        if user.first_name and user.last_name and user.study_group:
+            raise ConflictError("You are already registered")
+        # Approved without a name or study group (an initial admin, or an account from before the app asked for them):
+        # /me shows them the registration form, so it fills the profile in instead of sending a new application.
+        return await _complete_approved_profile(session, user, first_name, last_name, study_group, instrument_role, band_code, band_name, language)
     if user.status == UserStatus.REJECTED.value and user.registration_retry_after and user.registration_retry_after > now_local():
         raise ConflictError(f"You can submit again after {format_moment(user.registration_retry_after)}")
     band = None
@@ -421,6 +425,48 @@ async def register_from_app(
     await outbox.commit_and_publish(session)
     await session.refresh(user)
     return user, user.pending_band_name
+
+
+async def _complete_approved_profile(
+    session: AsyncSession,
+    user: User,
+    first_name: str,
+    last_name: str,
+    study_group: str,
+    instrument_role: str | None,
+    band_code: str | None,
+    band_name: str | None,
+    language: str | None,
+) -> tuple[User, str | None]:
+    """The registration form sent by someone already approved whose profile lacks the name or group: no moderation,
+    the band chosen in the form is joined or created at once."""
+    from app.db.models import Band, Group
+    from app.services.audit import log_action, who
+
+    band = None
+    if band_code:
+        band = await session.scalar(select(Band).where(Band.invite_code == band_code.strip().upper()))
+        if band is None:
+            raise NotFoundError("Invite code not found")
+    user.first_name, user.last_name, user.study_group = first_name, last_name, study_group
+    if language:
+        user.language = language
+    if band is not None:
+        user.group_id = user.group_id or band.group_id
+        user.pending_band_action, user.pending_band_id, user.pending_band_name = "join", band.id, band.name
+    elif band_name:
+        user.pending_band_action, user.pending_band_id, user.pending_band_name = "create", None, band_name.strip()
+    user.pending_band_role = (instrument_role or "").strip() or None
+    if user.group_id is None:
+        default = await session.scalar(select(Group).order_by(Group.id))
+        user.group_id = default.id if default is not None else None
+    joined = user.pending_band_name
+    await _apply_pending_band(session, user)
+    await log_action(session, user.id, "user.profile", "user", user.telegram_id, f"Заполнил(а) профиль: {who(user)}, {study_group}", subject_id=user.id)
+    outbox.queue_schedule_changed(session)  # the schedule shows people by name
+    await outbox.commit_and_publish(session)
+    await session.refresh(user)
+    return user, joined
 
 
 async def reject_user(session: AsyncSession, admin_telegram_id: int, target_identifier: str, reason: str | None) -> User:
