@@ -520,7 +520,7 @@ function bookingBlock(item) {
 
 /* ---------- where the grid starts: each person's own choice ---------- */
 // "today": today and the next 6 days; "monday": from this week's Monday, the days already over shown greyed.
-// Only the view changes: what can be booked is the same 7 days ahead. Kept in Telegram's CloudStorage (the person's
+// Only the view changes: what can be booked is the same two weeks ahead. Kept in Telegram's CloudStorage (the person's
 // other devices see it too), with localStorage as the fallback outside Telegram.
 const GRID_START_KEY = "grid_start";
 const GRID_STARTS = [["today", N_("С сегодня")], ["monday", N_("С понедельника")]];
@@ -1907,7 +1907,7 @@ function dateStatesCard(settings) {
   const add = button(tx("Открыть или закрыть даты"), () => openDateStatesForm(null), "btn secondary");
   return el("div", { className: "card" }, [
     el("h2", { text: tx("Даты записи") }),
-    el("div", { className: "meta", text: tx("Обычно запись открыта на 7 дней вперёд. Здесь можно открыть даты дальше или закрыть дни, когда кабинет занят.") }),
+    el("div", { className: "meta", text: tx("Обычно запись открыта на 2 недели вперёд. Здесь можно открыть даты дальше или закрыть дни, когда кабинет занят.") }),
     ...rows,
     el("div", { className: "actions" }, [add]),
   ]);
@@ -2332,10 +2332,10 @@ function input(attrs = {}, value = "") {
 
 /* ---------- schedule: own rehearsals on top, special hours in the header ---------- */
 
-// Whether the admins opened dates beyond the usual seven days (the subtitle then says until when booking is open).
+// Whether the admins opened dates beyond the usual two weeks (the subtitle then says until when booking is open).
 function opensLater(data) {
   const last = new Date(`${data.days[data.days.length - 1].date}T12:00:00`);
-  return (last - new Date(`${data.today}T12:00:00`)) > 6.5 * 86400 * 1000;
+  return (last - new Date(`${data.today}T12:00:00`)) > 13.5 * 86400 * 1000;
 }
 
 // The days after the usual week are only those the admins opened: a column that does not follow the one before it

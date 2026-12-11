@@ -1,4 +1,4 @@
-"""«Даты записи»: booking is open 7 days ahead; admins open later dates or close dates the room is taken."""
+"""«Даты записи»: booking is open two weeks ahead; admins open later dates or close dates the room is taken."""
 from datetime import date, datetime, time
 
 import pytest
@@ -22,29 +22,29 @@ async def test_admins_open_dates_beyond_the_week(client, session, make_user, mak
     admin = await make_user(role="admin")
     leader = await make_user()
     band = await make_band(leader)
-    far = date(2026, 12, 23)  # two weeks ahead
-    with pytest.raises(ConflictError, match="within the next 7 days"):
+    far = date(2026, 12, 30)  # three weeks ahead
+    with pytest.raises(ConflictError, match="within the next 14 days"):
         await bookings.create_booking(session, leader.telegram_id, band.id, far, time(15), time(16), "self", None)
 
-    response = await _mark(client, admin, "2026-12-22", "2026-12-24", "open")
+    response = await _mark(client, admin, "2026-12-29", "2026-12-31", "open")
     assert response.status_code == 200, response.text
-    assert response.json()["date_states"] == [{"from": "2026-12-22", "to": "2026-12-24", "state": "open", "reason": None}]
+    assert response.json()["date_states"] == [{"from": "2026-12-29", "to": "2026-12-31", "state": "open", "reason": None}]
     assert any(event["type"] == "schedule_changed" for event in published)
 
     grid = (await client.get("/webapp/api/schedule", headers=tg(leader.telegram_id))).json()
-    assert [day["date"] for day in grid["days"]][-4:] == ["2026-12-15", "2026-12-22", "2026-12-23", "2026-12-24"]
-    assert grid["free_slots"]["2026-12-23"]
+    assert [day["date"] for day in grid["days"]][-4:] == ["2026-12-22", "2026-12-29", "2026-12-30", "2026-12-31"]
+    assert grid["free_slots"]["2026-12-30"]
     booked = await bookings.create_booking(session, leader.telegram_id, band.id, far, time(15), time(16), "self", None)
     assert booked.booking_date == far
     assert booked.id in {item["id"] for item in (await client.get("/webapp/api/schedule", headers=tg(leader.telegram_id))).json()["bookings"]}
     # a date in between that nobody opened stays closed
-    with pytest.raises(ConflictError, match="within the next 7 days"):
-        await bookings.create_booking(session, leader.telegram_id, band.id, date(2026, 12, 18), time(15), time(16), "self", None)
+    with pytest.raises(ConflictError, match="within the next 14 days"):
+        await bookings.create_booking(session, leader.telegram_id, band.id, date(2026, 12, 25), time(15), time(16), "self", None)
 
-    reset = await _mark(client, admin, "2026-12-22", "2026-12-24", "default")
+    reset = await _mark(client, admin, "2026-12-29", "2026-12-31", "default")
     assert reset.json()["date_states"] == []
     with pytest.raises(ConflictError):
-        await bookings.create_booking(session, leader.telegram_id, band.id, date(2026, 12, 24), time(15), time(16), "self", None)
+        await bookings.create_booking(session, leader.telegram_id, band.id, date(2026, 12, 31), time(15), time(16), "self", None)
 
 
 async def test_a_closed_date_takes_no_bookings_and_says_why(client, session, make_user, make_band, freeze_now):
@@ -99,10 +99,10 @@ async def test_the_weekly_limit_counts_the_calendar_week_of_the_date(client, ses
         await bookings.create_booking(session, leader.telegram_id, band.id, date(2026, 12, 11), time(15), time(16), "self", None)
     await bookings.create_booking(session, leader.telegram_id, band.id, date(2026, 12, 11), time(15), time(15, 30), "self", None)
     # each opened week has its own two hours
-    await _mark(client, admin, "2026-12-21", "2026-12-27", "open")
+    await _mark(client, admin, "2026-12-28", "2027-01-03", "open")
     await bookings.create_booking(session, leader.telegram_id, band.id, date(2026, 12, 15), time(15), time(17), "self", None)
-    await bookings.create_booking(session, leader.telegram_id, band.id, date(2026, 12, 22), time(15), time(17), "self", None)
-    status = await bookings.get_booking_limit_status(session, leader.telegram_id, band.id, date(2026, 12, 23))
+    await bookings.create_booking(session, leader.telegram_id, band.id, date(2026, 12, 29), time(15), time(17), "self", None)
+    status = await bookings.get_booking_limit_status(session, leader.telegram_id, band.id, date(2026, 12, 30))
     assert (status["used_minutes"], status["remaining_minutes"]) == (120, 0)
 
 

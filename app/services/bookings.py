@@ -14,7 +14,8 @@ from app.services.errors import ConflictError, ForbiddenError, NotFoundError
 from app.services.users import get_user_by_telegram_id, require_approved
 
 
-SCHEDULE_DAYS = 7  # the sliding window: a booking may start up to 7 days ahead
+BOOKING_DAYS = 14  # the sliding window: a booking may start up to two weeks ahead (staff's choice)
+SCHEDULE_DAYS = 7  # the bot's picture of the schedule
 DATE_HOURS_PREFIX = "booking_date_hours:"
 # Dates the admins opened or closed by hand (Mini App → Админ → Настройки → «Даты записи»):
 #   booking_day:<YYYY-MM-DD> = "open"           bookable even beyond the 7 days (or on a weekday that is usually closed)
@@ -41,15 +42,15 @@ async def get_day_state(session: AsyncSession, day: date) -> tuple[str, str | No
 
 
 async def open_days(session: AsyncSession, now: datetime | None = None) -> list[date]:
-    """The days the schedule shows: today and the next 6 days, then the later dates the admins opened."""
+    """The days the schedule shows: today and the next 13 days, then the later dates the admins opened."""
     today = (now or now_local()).date()
-    days = [today + timedelta(days=offset) for offset in range(SCHEDULE_DAYS)]
-    later = await list_day_states(session, today + timedelta(days=SCHEDULE_DAYS), today + timedelta(days=MAX_DAYS_AHEAD))
+    days = [today + timedelta(days=offset) for offset in range(BOOKING_DAYS)]
+    later = await list_day_states(session, today + timedelta(days=BOOKING_DAYS), today + timedelta(days=MAX_DAYS_AHEAD))
     return days + sorted(day for day, (state, _) in later.items() if state == "open")
 
 
 def _beyond_window(moment: datetime, now: datetime) -> bool:
-    return moment > now + timedelta(days=SCHEDULE_DAYS)
+    return moment > now + timedelta(days=BOOKING_DAYS)
 
 
 def week_start(day: date) -> date:
@@ -187,13 +188,13 @@ async def _ensure_booking_range_valid(
         raise ConflictError("Booking duration must be a positive 30-minute step")
     state = await get_day_state(session, booking_date)
     opened = state is not None and state[0] == "open"
-    if booking_date < now.date() or (booking_date > (now + timedelta(days=SCHEDULE_DAYS)).date() and not opened):
-        raise ConflictError("Booking date must be within the next 7 days")
+    if booking_date < now.date() or (booking_date > (now + timedelta(days=BOOKING_DAYS)).date() and not opened):
+        raise ConflictError("Booking date must be within the next 14 days")
     if not privileged and not await is_date_open_for_booking(session, booking_date, now):
         raise ConflictError("The schedule for that week is not published yet: send a weekly request instead")
     start_dt = datetime.combine(booking_date, start_time)
     if start_dt <= now or (_beyond_window(start_dt, now) and not opened):
-        raise ConflictError("Booking must start in the future and within the next 7 days")
+        raise ConflictError("Booking must start in the future and within the next 14 days")
     window_start, window_finish = await get_effective_booking_window(session, booking_date)
     if not within_room_hours(start_time, end_time, (window_start, window_finish)):
         raise ConflictError("Booking is outside room working hours")
@@ -339,7 +340,7 @@ async def list_available_slots(
     opened = state is not None and state[0] == "open"
     if state is not None and state[0] == "closed":
         return []
-    if target_date < now.date() or (target_date > (now + timedelta(days=SCHEDULE_DAYS)).date() and not opened):
+    if target_date < now.date() or (target_date > (now + timedelta(days=BOOKING_DAYS)).date() and not opened):
         return []
     if not privileged and not await is_date_open_for_booking(session, target_date, now):
         return []

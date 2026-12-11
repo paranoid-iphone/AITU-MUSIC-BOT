@@ -25,13 +25,13 @@ async def test_the_grid_may_start_on_monday(client, session, make_user, make_ban
 
     today = (await client.get("/webapp/api/schedule", headers=tg(leader.telegram_id))).json()
     assert today["view"] == "today"
-    assert [day["date"] for day in today["days"]] == [f"2026-12-{day:02d}" for day in range(9, 16)]
+    assert [day["date"] for day in today["days"]] == [f"2026-12-{day:02d}" for day in range(9, 23)]
     assert [item["id"] for item in today["bookings"]] == [upcoming.id]
 
     week = (await client.get("/webapp/api/schedule?from=monday", headers=tg(leader.telegram_id))).json()
     assert week["view"] == "monday"
-    # this week's Monday and Tuesday first, then the same seven days ahead as before
-    assert [day["date"] for day in week["days"]] == [f"2026-12-{day:02d}" for day in range(7, 16)]
+    # this week's Monday and Tuesday first, then the same two weeks ahead as before
+    assert [day["date"] for day in week["days"]] == [f"2026-12-{day:02d}" for day in range(7, 23)]
     rows = {item["id"]: item for item in week["bookings"]}
     assert set(rows) == {played.id, this_morning.id, upcoming.id}
     assert rows[played.id]["past"] and rows[this_morning.id]["past"] and not rows[upcoming.id]["past"]
@@ -48,7 +48,7 @@ async def test_on_monday_both_views_are_the_same(client, make_user, freeze_now):
     viewer = await make_user()
     today = (await client.get("/webapp/api/schedule", headers=tg(viewer.telegram_id))).json()
     week = (await client.get("/webapp/api/schedule?from=monday", headers=tg(viewer.telegram_id))).json()
-    assert today["days"] == week["days"] and len(week["days"]) == 7
+    assert today["days"] == week["days"] and len(week["days"]) == 14
 
 
 async def test_closed_days_of_the_week_so_far_are_shown(client, session, make_user, freeze_now):
@@ -58,7 +58,7 @@ async def test_closed_days_of_the_week_so_far_are_shown(client, session, make_us
     await session.commit()
     viewer = await make_user()
     week = (await client.get("/webapp/api/schedule?from=monday", headers=tg(viewer.telegram_id))).json()
-    assert [item["date"] for item in week["day_closures"]] == ["2026-12-08", "2026-12-15"]
+    assert [item["date"] for item in week["day_closures"]] == ["2026-12-08", "2026-12-15", "2026-12-22"]
 
 
 async def test_a_full_limit_is_named_and_a_manager_may_book_past_it(session, make_user, make_band, freeze_now):
