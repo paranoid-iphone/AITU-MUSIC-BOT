@@ -824,3 +824,6 @@ td.off { cursor: help; }
 .grid-start .segment { flex: 0 0 auto; padding: 6px 12px; font-size: 13px; }
 .schedule th.past { color: var(--hint); }
 #app .event.past { opacity: .55; cursor: default; filter: saturate(.4); }
+
+/* the first of the dates the admins opened beyond the week, when dates are skipped before it */
+.schedule .after-gap { border-left: 4px double var(--line); }

@@ -86,6 +86,7 @@ _FIXED_MESSAGES = (
     ("hours_order", "Start time must be earlier than end time"),
     ("hours_grid", "Room hours must start and end on the half hour"),
     ("limit_order", "Daily limit cannot be longer than the weekly limit"),
+    ("date_range_order", "Start date must not be after end date"),
     ("self_moderation", "You cannot ban, reject or delete yourself"),
     ("initial_admin_protected", "Initial admin cannot be banned, rejected or deleted"),
     ("initial_admin_protected", "Initial admin cannot be demoted"),
@@ -134,6 +135,7 @@ _NUMBERED_MESSAGES = (
     ("daily_limit", re.compile(r"^Daily booking limit exceeded: (?P<n>[\d.]+)h per band$")),
     ("future_limit", re.compile(r"^Too many future bookings: at most (?P<n>\d+) per band$")),
     ("horizon", re.compile(r"^Date must be within the next (?P<n>\d+) days$")),
+    ("dates_ahead", re.compile(r"^Choose dates within the next (?P<n>\d+) days$")),
     ("too_many_requests", re.compile(r"^At most (?P<n>\d+) open move requests at a time$")),
     ("too_many_entries", re.compile(r"^At most (?P<n>\d+) waiting-list entries at a time$")),
     ("number_limit", re.compile(r"^Number limit exceeded: (?P<n>.+)$")),  # n: the people over the limit

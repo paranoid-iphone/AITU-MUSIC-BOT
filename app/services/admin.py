@@ -1,6 +1,6 @@
 from datetime import date, time, timedelta
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.timezone import now_local
@@ -269,8 +269,7 @@ async def update_date_hours(
         raise NotFoundError("User not found")
     await require_permission(session, user, "settings.manage")
     await bookings._lock_bookings(session)
-    today = now_local().date()
-    if not today <= day < today + timedelta(days=bookings.SCHEDULE_DAYS):
+    if day not in await bookings.open_days(session):
         raise ConflictError("Choose a date shown in the seven-day schedule")
 
     key = f"{bookings.DATE_HOURS_PREFIX}{day}"
@@ -409,13 +408,11 @@ async def get_settings(session: AsyncSession, telegram_id: int) -> dict:
     daily = await get_daily_booking_limit(session, telegram_id)
     future = await get_max_future_bookings(session, telegram_id)
     personal = await get_personal_bookings_enabled(session)
-    today = now_local().date()
-    last = today + timedelta(days=bookings.SCHEDULE_DAYS - 1)
-    overrides = await bookings.list_date_hours(session, today, last)
+    shown = await bookings.open_days(session)
+    overrides = await bookings.list_date_hours(session, shown[0], shown[-1])
     default = (window["start_minutes"], window["end_minutes"])
     date_hours = []
-    for offset in range(bookings.SCHEDULE_DAYS):
-        day = today + timedelta(days=offset)
+    for day in shown:
         start, end = bookings.effective_booking_window(default, overrides.get(day))
         date_hours.append({
             "date": day,
@@ -433,4 +430,75 @@ async def get_settings(session: AsyncSession, telegram_id: int) -> dict:
         "max_future_bookings": future["max_future_bookings_per_band"],
         "personal_enabled": personal["personal_bookings_enabled"],
         "registration_notify": await get_registration_notify_mode(session),
+        "date_states": await date_state_ranges(session),
     }
+
+
+async def date_state_ranges(session: AsyncSession) -> list[dict]:
+    """The dates the admins opened or closed from today on, runs of consecutive days with the same mark joined."""
+    today = now_local().date()
+    states = await bookings.list_day_states(session, today, today + timedelta(days=bookings.MAX_DAYS_AHEAD))
+    ranges: list[dict] = []
+    for day in sorted(states):
+        state, reason = states[day]
+        last = ranges[-1] if ranges else None
+        if last and last["state"] == state and last["reason"] == reason and date.fromisoformat(last["to"]) + timedelta(days=1) == day:
+            last["to"] = day.isoformat()
+        else:
+            ranges.append({"from": day.isoformat(), "to": day.isoformat(), "state": state, "reason": reason})
+    return ranges
+
+
+async def update_date_states(
+    session: AsyncSession, telegram_id: int, first: date, last: date, state: str, reason: str | None
+) -> dict:
+    """Open (`open`), close (`closed`, with what takes the room) or return to the usual rules (`default`) the dates from
+    `first` to `last`. Bookings already made on closed dates stay: the answer counts them so the admin can decide."""
+    from app.services.audit import log_action
+
+    user = await get_user_by_telegram_id(session, telegram_id)
+    if user is None:
+        raise NotFoundError("User not found")
+    await require_permission(session, user, "settings.manage")
+    today = now_local().date()
+    if last < first:
+        raise ConflictError("Start date must not be after end date")
+    if first < today or last > today + timedelta(days=bookings.MAX_DAYS_AHEAD):
+        raise ConflictError(f"Choose dates within the next {bookings.MAX_DAYS_AHEAD} days")
+    reason = (reason or "").strip()[:150] or None
+    await bookings._lock_bookings(session)
+    existing = {
+        item.key: item
+        for item in (
+            await session.execute(
+                select(ClubSetting).where(ClubSetting.key.between(f"{bookings.DAY_STATE_PREFIX}{first}", f"{bookings.DAY_STATE_PREFIX}{last}"))
+            )
+        ).scalars()
+    }
+    day = first
+    while day <= last:
+        key = f"{bookings.DAY_STATE_PREFIX}{day}"
+        setting = existing.get(key)
+        if state == "default":
+            if setting is not None:
+                await session.delete(setting)
+        else:
+            value = "open" if state == "open" else f"closed:{reason or ''}"
+            if setting is None:
+                session.add(ClubSetting(key=key, value=value))
+            else:
+                setting.value = value
+        day += timedelta(days=1)
+    left = 0
+    if state == "closed":
+        left = await session.scalar(
+            select(func.count(Booking.id)).where(
+                Booking.booking_date.between(first, last), Booking.status == BookingStatus.CONFIRMED.value
+            )
+        )
+    span = first.strftime("%d.%m") if first == last else f"{first:%d.%m}–{last:%d.%m}"
+    text = {"open": f"Открыл запись на {span}", "closed": f"Закрыл {span}: {reason or 'кабинет занят'}", "default": f"Вернул обычные правила на {span}"}
+    await log_action(session, user.id, "settings.dates.update", "club_setting", f"{bookings.DAY_STATE_PREFIX}{first}", text[state])
+    queue_schedule_changed(session)
+    await commit_and_publish(session)
+    return {"date_states": await date_state_ranges(session), "bookings_left": left or 0}

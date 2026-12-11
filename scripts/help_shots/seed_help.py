@@ -55,7 +55,9 @@ async def main():
             await bands.join_band(s, tid, blue.invite_code, role)
         await bands.join_band(s, 900007, north.invite_code, r["vocal"])
         today = now_local().date()
-        d = lambda n: today + timedelta(days=n)
+        # n-th open day from today (Sunday is closed in the seeded week, so the shots do not depend on the weekday)
+        open_days = [today + timedelta(days=k) for k in range(30) if (today + timedelta(days=k)).weekday() != 6]
+        d = lambda n: open_days[n] if n >= 0 else today + timedelta(days=n)
         first, snow, warm, solo = DATA["songs"]
         await bookings.create_booking(s, 900006, north.id, d(0), time(15), time(16, 30), "self", warm)
         await bookings.create_priority_booking(s, 900003, d(0), time(18, 30), time(20), DATA["staff"])

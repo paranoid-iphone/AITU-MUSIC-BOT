@@ -86,13 +86,14 @@ async def schedule(
     viewer: User | None = Depends(optional_webapp_user),
     start: str = Query(default="today", alias="from", pattern="^(today|monday)$"),
 ) -> dict:
-    """The sliding 7-day window. The club clock (not the browser's) decides what "today" is.
+    """The sliding 7-day window plus the later dates the admins opened. The club clock (not the browser's) decides what "today" is.
 
     `from=monday` is a person's own view of the same window: the grid starts on this week's Monday, so the days already
     over show what was played (rows marked `past`); what can be booked does not change."""
     now = now_local()
     first_day = now.date() - timedelta(days=now.weekday()) if start == "monday" else now.date()
-    days = [first_day + timedelta(days=offset) for offset in range((now.date() - first_day).days + booking_service.SCHEDULE_DAYS)]
+    days = [first_day + timedelta(days=offset) for offset in range((now.date() - first_day).days)]
+    days += await booking_service.open_days(session, now)  # the next 7 days and the later dates the admins opened
     rows = await booking_service.list_schedule(session, viewer, since=first_day if start == "monday" else None)
     closures = await booking_service.list_day_closures(session, days)
     window_start, window_end = await booking_service.get_booking_window_minutes(session)

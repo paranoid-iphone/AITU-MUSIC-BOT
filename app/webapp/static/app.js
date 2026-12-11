@@ -466,6 +466,7 @@ async function renderSchedule(screen, token) {
         cell.append(el("span", { className: "empty" })); // an empty cell is free time: no word in it
         if (!isFree) { cell.classList.add("off"); cell.dataset.off = upcoming(day.date, minute) ? "closed" : "past"; }
       }
+      if (afterGap(day, data)) cell.classList.add("after-gap");
       row.append(cell);
     }
     rows.push(row);
@@ -490,7 +491,7 @@ async function renderSchedule(screen, token) {
   state.gridScrollReset = false;
   applySelection();
   document.getElementById("meta").textContent =
-    `${t("webapp.schedule.subtitle")} · ${t("webapp.updated")} ${data.now.slice(11, 16)}`;
+    `${opensLater(data) ? tx("Запись открыта до {0}", shortDate(data.days[data.days.length - 1].date)) : t("webapp.schedule.subtitle")} · ${t("webapp.updated")} ${data.now.slice(11, 16)}`;
 }
 
 function bookingBlock(item) {
@@ -1890,6 +1891,48 @@ function openPersonalConfirm(enabled) {
   });
 }
 
+/* ---------- «Даты записи»: dates opened beyond the week or closed because the room is taken ---------- */
+const DATE_STATES = [["open", N_("Открыть для записи")], ["closed", N_("Закрыть — кабинет занят")], ["default", N_("Как обычно")]];
+
+function dateSpan(item) {
+  return item.from === item.to ? `${weekdayLabel(item.from)} ${shortDate(item.from)}` : `${shortDate(item.from)} – ${shortDate(item.to)}`;
+}
+
+function dateStatesCard(settings) {
+  const rows = settings.date_states.map((item) => settingsRow(
+    dateSpan(item),
+    item.state === "open" ? tx("открыто для записи") : [tx("закрыто"), item.reason].filter(Boolean).join(": "),
+    () => openDateStatesForm(item),
+  ));
+  const add = button(tx("Открыть или закрыть даты"), () => openDateStatesForm(null), "btn secondary");
+  return el("div", { className: "card" }, [
+    el("h2", { text: tx("Даты записи") }),
+    el("div", { className: "meta", text: tx("Обычно запись открыта на 7 дней вперёд. Здесь можно открыть даты дальше или закрыть дни, когда кабинет занят.") }),
+    ...rows,
+    el("div", { className: "actions" }, [add]),
+  ]);
+}
+
+function openDateStatesForm(item) {
+  const today = (state.data && state.data.today) || new Date().toISOString().slice(0, 10);
+  const attrs = { type: "date", min: today };
+  const from = inputField(tx("С"), "settings-dates-from", attrs, item ? item.from : "");
+  const to = inputField(tx("По"), "settings-dates-to", attrs, item ? item.to : "");
+  from.required = true;
+  const mode = el("select", { id: "settings-dates-state" }, DATE_STATES.map(([value, label]) => el("option", { value, text: tx(label) })));
+  mode.value = item ? (item.state === "open" ? "open" : "closed") : "open";
+  const modeField = { input: mode, field: el("label", {}, [tx("Что сделать"), mode]) };
+  const reason = inputField(tx("Чем занят кабинет"), "settings-dates-reason", { type: "text", maxlength: "150" }, item && item.reason ? item.reason : "");
+  const sync = () => { reason.field.style.display = mode.value === "closed" ? "" : "none"; };
+  mode.addEventListener("change", sync);
+  sync();
+  from.input.addEventListener("change", () => { if (!to.input.value || to.input.value < from.input.value) to.input.value = from.input.value; });
+  openSettingsForm(tx("Даты записи"), [from, to, modeField, reason], async ([first, last, value, why]) => {
+    const result = await putSettings("dates", { from: first, to: last || first, state: value, reason: value === "closed" ? why || null : null });
+    if (result.bookings_left) setTimeout(() => toast(tx("На этих датах остались брони: {0}. Отмените их, если кабинет правда занят.", result.bookings_left), true), 1600);
+  });
+}
+
 const REGISTRATION_MODES = ["chat", "mini_app", "off"];
 
 function openRegistrationForm(current) {
@@ -1916,6 +1959,7 @@ function settingsCards(settings) {
       settingsRow(`${settings.window.start_time}–${settings.window.end_time}`, "", () => openWindowForm(settings.window)),
       settingsRow(t("webapp.admin.settings.date_hours"), "", () => openDateHoursForm(settings)),
     ]),
+    dateStatesCard(settings),
     el("div", { className: "card" }, [
       el("h2", { text: t("webapp.admin.settings.limits") }),
       settingsRow(t("webapp.admin.settings.weekly"), hoursText(settings.weekly_hours), () => openLimitsForm(settings)),
@@ -2288,6 +2332,21 @@ function input(attrs = {}, value = "") {
 
 /* ---------- schedule: own rehearsals on top, special hours in the header ---------- */
 
+// Whether the admins opened dates beyond the usual seven days (the subtitle then says until when booking is open).
+function opensLater(data) {
+  const last = new Date(`${data.days[data.days.length - 1].date}T12:00:00`);
+  return (last - new Date(`${data.today}T12:00:00`)) > 6.5 * 86400 * 1000;
+}
+
+// The days after the usual week are only those the admins opened: a column that does not follow the one before it
+// gets a divider, so the skipped dates show.
+function afterGap(day, data) {
+  const index = data.days.indexOf(day);
+  if (index <= 0) return false;
+  const previous = new Date(`${data.days[index - 1].date}T12:00:00`);
+  return (new Date(`${day.date}T12:00:00`) - previous) > 36 * 3600 * 1000;
+}
+
 function dayHeader(day, data) {
   const hours = data.date_hours[day.date];
   const closure = data.day_closures.find((item) => item.date === day.date);
@@ -2295,6 +2354,7 @@ function dayHeader(day, data) {
   const special = Boolean(hours || closure);
   const th = el("th", { className: [day.date === data.today ? "today" : "", day.date < data.today ? "past" : "", special ? "special" : ""].filter(Boolean).join(" ") });
   th.dataset.date = day.date;
+  if (afterGap(day, data)) th.classList.add("after-gap");
   const name = el("span", { className: "day-name" }, [t(`webapp.weekday.${day.weekday}`), " ", shortDate(day.date)]);
   const chip = closure ? el("span", { className: "hours-chip closed-chip", text: tx("Закрыто") })
     : hours ? el("span", { className: "hours-chip", text: `${minutesToTime(hours.start_minutes)}–${minutesToTime(hours.end_minutes)}` })
